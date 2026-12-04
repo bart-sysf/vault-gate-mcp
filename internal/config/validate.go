@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/bart-sysf/vault-gate-mcp/internal/toolnames"
 	"github.com/bart-sysf/vault-gate-mcp/internal/vaultpath"
 )
 
@@ -20,6 +21,8 @@ const (
 	msgAbsClean = "must be an absolute, clean path"
 	msgFormat   = "invalid format"
 	minTokenLen = 32
+	// MaxInstructionsBytes is the largest allowed server.instructions_file.
+	MaxInstructionsBytes = 65536
 )
 
 var (
@@ -44,13 +47,20 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 
 	// server
 	v.listen("server.listen", cfg.Server.Listen)
+	before := len(v.problems)
 	v.enum("server.transport", cfg.Server.Transport, "streamable-http", "stdio")
+	transportValid := len(v.problems) == before
 	if f := cfg.Server.InstructionsFile; f != "" {
 		if !absClean(f) {
 			v.add("server.instructions_file", msgAbsClean)
-		} else if !readableRegularFile(f) {
+		} else if size, ok := readableRegularFile(f); !ok {
 			v.add("server.instructions_file", "cannot read file %s", f)
+		} else if size > MaxInstructionsBytes {
+			v.add("server.instructions_file", "file must be at most %d bytes", MaxInstructionsBytes)
 		}
+	}
+	for i, o := range cfg.Server.AllowedOrigins {
+		v.origin(fmt.Sprintf("server.allowed_origins[%d]", i), o)
 	}
 
 	// storage
@@ -115,11 +125,19 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 			seen[c.Name] = true
 		}
 	}
+	tokens := map[string]int{}
 	for i := range clients {
 		c := &clients[i]
 		token, tokenPath := v.secret(prefix(i), "token", c.TokenEnv, c.TokenFile)
 		if tokenPath != "" && len(token.Value()) < minTokenLen {
 			v.add(tokenPath, "token must be at least %d bytes", minTokenLen)
+		}
+		if tokenPath != "" {
+			if j, dup := tokens[token.Value()]; dup {
+				v.add(tokenPath, "duplicate token (same as clients[%d])", j)
+			} else {
+				tokens[token.Value()] = i
+			}
 		}
 		c.Token = token
 	}
@@ -140,9 +158,23 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	}
 	for i, c := range clients {
 		for j, tool := range c.Permissions.Tools {
+			p := fmt.Sprintf("%spermissions.tools[%d]", prefix(i), j)
 			if !toolRe.MatchString(tool) {
-				v.add(fmt.Sprintf("%spermissions.tools[%d]", prefix(i), j), msgFormat)
+				v.add(p, msgFormat)
+			} else if !toolnames.IsKnown(tool) {
+				v.add(p, "unknown tool %q", tool)
 			}
+		}
+	}
+
+	// server.stdio_client needs the client names.
+	if transportValid {
+		sc := cfg.Server.StdioClient
+		switch {
+		case cfg.Server.Transport == "stdio" && (sc == "" || !hasClient(clients, sc)):
+			v.add("server.stdio_client", "must name a configured client")
+		case cfg.Server.Transport != "stdio" && sc != "":
+			v.add("server.stdio_client", "only valid with transport stdio")
 		}
 	}
 
@@ -325,14 +357,47 @@ func inside(dir, p string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-func readableRegularFile(p string) bool {
+// readableRegularFile reports whether p opens as a regular file, and its size.
+func readableRegularFile(p string) (int64, bool) {
 	f, err := os.Open(p)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	return err == nil && info.Mode().IsRegular()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	return info.Size(), true
+}
+
+func hasClient(clients []Client, name string) bool {
+	for _, c := range clients {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// origin checks one allowed_origins entry. Entries are compared byte for
+// byte with the Origin header, so they must also be canonical: lowercase
+// scheme and host, and no default port.
+func (v *validator) origin(path, value string) {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(u.Host, ":") || u.User != nil ||
+		u.Opaque != "" || (u.Path != "" || u.RawPath != "") || u.RawQuery != "" || u.ForceQuery ||
+		u.Fragment != "" || u.RawFragment != "" || strings.HasSuffix(value, "#") {
+		v.add(path, "must be an origin such as https://example.com")
+		return
+	}
+	host := strings.ToLower(u.Host)
+	if port := u.Port(); (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	if value != u.Scheme+"://"+host {
+		v.add(path, "must be lowercase without a default port")
+	}
 }
 
 func hasBackslashOrControl(s string) bool {
