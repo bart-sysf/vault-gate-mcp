@@ -97,30 +97,48 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	if len(cfg.Clients) == 0 {
 		v.add("clients", "at least one client is required")
 	}
+	// Problems are reported per schema key, then by list index.
+	clients := cfg.Clients
+	prefix := func(i int) string { return fmt.Sprintf("clients[%d].", i) }
 	seen := map[string]bool{}
-	for i := range cfg.Clients {
-		c := &cfg.Clients[i]
-		p := fmt.Sprintf("clients[%d].", i)
-		if v.required(p+"name", c.Name) {
+	for i, c := range clients {
+		p := prefix(i) + "name"
+		if v.required(p, c.Name) {
 			if !clientNameRe.MatchString(c.Name) {
-				v.add(p+"name", msgFormat)
+				v.add(p, msgFormat)
 			} else if seen[c.Name] {
-				v.add(p+"name", "duplicate client name %q", c.Name)
+				v.add(p, "duplicate client name %q", c.Name)
 			}
 			seen[c.Name] = true
 		}
-		token, tokenPath := v.secret(p, "token", c.TokenEnv, c.TokenFile)
+	}
+	for i := range clients {
+		c := &clients[i]
+		token, tokenPath := v.secret(prefix(i), "token", c.TokenEnv, c.TokenFile)
 		if tokenPath != "" && len(token.Value()) < minTokenLen {
 			v.add(tokenPath, "token must be at least %d bytes", minTokenLen)
 		}
 		c.Token = token
-		v.patterns(p+"permissions.read", c.Permissions.Read)
-		v.patterns(p+"permissions.write", c.Permissions.Write)
-		v.patterns(p+"permissions.deny", c.Permissions.Deny)
-		v.enum(p+"permissions.write_mode", c.Permissions.WriteMode, "read_only", "create_only", "guarded", "conditional")
+	}
+	for _, field := range []struct {
+		key string
+		get func(Permissions) []string
+	}{
+		{"read", func(p Permissions) []string { return p.Read }},
+		{"write", func(p Permissions) []string { return p.Write }},
+		{"deny", func(p Permissions) []string { return p.Deny }},
+	} {
+		for i, c := range clients {
+			v.patterns(prefix(i)+"permissions."+field.key, field.get(c.Permissions))
+		}
+	}
+	for i, c := range clients {
+		v.enum(prefix(i)+"permissions.write_mode", c.Permissions.WriteMode, "read_only", "create_only", "guarded", "conditional")
+	}
+	for i, c := range clients {
 		for j, tool := range c.Permissions.Tools {
 			if !toolRe.MatchString(tool) {
-				v.add(fmt.Sprintf("%spermissions.tools[%d]", p, j), msgFormat)
+				v.add(fmt.Sprintf("%spermissions.tools[%d]", prefix(i), j), msgFormat)
 			}
 		}
 	}
@@ -194,7 +212,7 @@ func (v *validator) listen(path, value string) {
 	if err == nil {
 		var n int
 		n, err = strconv.Atoi(port)
-		if err == nil && (n < 1 || n > 65535) {
+		if err == nil && (n < 1 || n > 65535 || port[0] < '0' || port[0] > '9') {
 			err = fmt.Errorf("port out of range")
 		}
 	}

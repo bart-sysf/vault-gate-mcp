@@ -276,6 +276,10 @@ func TestValidationRules(t *testing.T) {
 			[]string{"clients[0].name: is required"}},
 		{"duplicate client", minimalYAML + "  - name: agent\n    token_env: AGENT_MCP_TOKEN\n",
 			[]string{`clients[1].name: duplicate client name "agent"`}},
+		{"listen signed port", "server: {listen: \":+80\"}\n" + minimalYAML,
+			[]string{"server.listen: must be host:port with a port between 1 and 65535"}},
+		{"schema order across clients", minimalYAML + "    permissions: {write_mode: rw}\n  - name: Bad\n    token_env: AGENT_MCP_TOKEN\n",
+			[]string{"clients[1].name: invalid format", "clients[0].permissions.write_mode: must be one of read_only, create_only, guarded, conditional"}},
 		{"client permissions", minimalYAML + "    permissions: {read: [\"/x\"], write: [\"\"], deny: [\"a\\\\b\"], write_mode: rw, tools: [read_note, Bad-Tool]}\n",
 			[]string{
 				`clients[0].permissions.read[0]: invalid pattern "/x"`,

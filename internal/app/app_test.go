@@ -17,6 +17,10 @@ import (
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
 )
 
+// client avoids keep-alive connections: http.Server.Shutdown treats an
+// unused new connection as active for up to 5 s, which would slow the tests.
+var client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 func testConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
@@ -96,7 +100,7 @@ func TestServeAndGracefulShutdown(t *testing.T) {
 	go func() { done <- a.Serve(ctx, ln) }()
 
 	base := "http://" + ln.Addr().String()
-	resp, err := http.Get(base + "/healthz")
+	resp, err := client.Get(base + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +108,7 @@ func TestServeAndGracefulShutdown(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz = %d", resp.StatusCode)
 	}
-	resp, err = http.Get(base + "/readyz")
+	resp, err = client.Get(base + "/readyz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +127,7 @@ func TestServeAndGracefulShutdown(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after cancel")
 	}
-	if _, err := http.Get(base + "/healthz"); err == nil {
+	if _, err := client.Get(base + "/healthz"); err == nil {
 		t.Fatal("server still accepts connections after shutdown")
 	}
 	if err := a.Close(); err != nil {
@@ -150,7 +154,7 @@ func TestShutdownWaitsForInFlightRequest(t *testing.T) {
 
 	reqDone := make(chan int, 1)
 	go func() {
-		resp, err := http.Get("http://" + ln.Addr().String() + "/slow")
+		resp, err := client.Get("http://" + ln.Addr().String() + "/slow")
 		if err != nil {
 			reqDone <- 0
 			return
@@ -192,7 +196,7 @@ func TestShutdownTimeout(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Serve(ctx, ln) }()
 	go func() {
-		if resp, err := http.Get("http://" + ln.Addr().String() + "/hang"); err == nil {
+		if resp, err := client.Get("http://" + ln.Addr().String() + "/hang"); err == nil {
 			resp.Body.Close()
 		}
 	}()

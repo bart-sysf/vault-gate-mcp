@@ -35,8 +35,8 @@ type App struct {
 	shutdownTimeout time.Duration
 }
 
-// EnsureDirs creates the mirror and history directories with mode 0700 when
-// they are missing. Existing directories are left unchanged; a path that
+// EnsureDirs creates the mirror and history directories and the parent of the
+// index database with mode 0700 when they are missing. Existing directories are left unchanged; a path that
 // exists but is not a directory is an error.
 func EnsureDirs(cfg *config.Config) error {
 	for _, dir := range []string{cfg.Mirror.Directory, cfg.History.Directory, filepath.Dir(cfg.Index.Database)} {
