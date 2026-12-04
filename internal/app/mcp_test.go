@@ -174,6 +174,11 @@ func TestMCPAuthentication(t *testing.T) {
 	if rec := post(t, a.handler, map[string]string{"Authorization": "Bearer " + tokenA}, initializeBody); rec.Code != http.StatusOK {
 		t.Errorf("valid token: %d %s", rec.Code, rec.Body.String())
 	}
+	// The README's curl example: tools/list without initialize.
+	rec := post(t, a.handler, map[string]string{"Authorization": "Bearer " + tokenA}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"read_note"`) || strings.Contains(rec.Body.String(), `"name":"search_notes"`) {
+		t.Errorf("tools/list: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestMCPClientIdentity(t *testing.T) {
