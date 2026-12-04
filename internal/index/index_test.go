@@ -17,11 +17,12 @@ func TestDSN(t *testing.T) {
 func TestOpenCreatesParentAndSetsPragmas(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "nested", "dir", "index.db")
-	db, err := Open(ctx, path)
+	x, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer db.Close()
+	defer x.Close()
+	db := x.DB()
 
 	info, err := os.Stat(filepath.Dir(path))
 	if err != nil {
@@ -52,19 +53,20 @@ func TestOpenCreatesParentAndSetsPragmas(t *testing.T) {
 
 func TestFTS5Available(t *testing.T) {
 	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "index.db"))
+	x, err := Open(ctx, filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, "CREATE VIRTUAL TABLE notes_fts USING fts5(body)"); err != nil {
+	defer x.Close()
+	db := x.DB()
+	if _, err := db.ExecContext(ctx, "CREATE VIRTUAL TABLE fts_probe USING fts5(body)"); err != nil {
 		t.Fatalf("FTS5: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO notes_fts(body) VALUES ('hello vault')"); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO fts_probe(body) VALUES ('hello vault')"); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM notes_fts WHERE notes_fts MATCH 'vault'").Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM fts_probe WHERE fts_probe MATCH 'vault'").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("MATCH count = %d, err = %v", n, err)
 	}
 	// The startup check leaves no table behind.

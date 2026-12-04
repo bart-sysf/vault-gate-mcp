@@ -3,7 +3,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,7 +29,7 @@ var ErrShutdownTimeout = errors.New("shutdown timed out")
 type App struct {
 	cfg             *config.Config
 	log             *slog.Logger
-	db              *sql.DB
+	db              *index.Index
 	handler         http.Handler
 	shutdownTimeout time.Duration
 }

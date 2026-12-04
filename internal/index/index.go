@@ -1,4 +1,5 @@
-// Package index opens the SQLite search index.
+// Package index stores the note index, skipped objects and synchronization
+// state in SQLite, with an FTS5 full-text table for search.
 package index
 
 import (
@@ -22,10 +23,15 @@ func DSN(path string) string {
 	return u.String()
 }
 
+// Index is the open SQLite index.
+type Index struct {
+	db *sql.DB
+}
+
 // Open creates the parent directory of path if needed, opens the database in
-// WAL mode with a 5000 ms busy timeout and foreign keys on, and verifies that
-// FTS5 is available.
-func Open(ctx context.Context, path string) (*sql.DB, error) {
+// WAL mode with a 5000 ms busy timeout and foreign keys on, verifies that FTS5
+// is available and applies pending schema migrations.
+func Open(ctx context.Context, path string) (*Index, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("index: create directory: %w", err)
 	}
@@ -37,8 +43,18 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	return db, nil
+	if err := migrate(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Index{db: db}, nil
 }
+
+// DB returns the underlying database handle.
+func (x *Index) DB() *sql.DB { return x.db }
+
+// Close closes the database.
+func (x *Index) Close() error { return x.db.Close() }
 
 func check(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
