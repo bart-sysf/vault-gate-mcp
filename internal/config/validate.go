@@ -1,0 +1,324 @@
+package config
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	msgRequired = "is required"
+	msgAbsClean = "must be an absolute, clean path"
+	msgFormat   = "invalid format"
+	minTokenLen = 32
+)
+
+var (
+	bucketRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[a-z0-9]$`)
+	clientNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+	toolRe       = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+type validator struct {
+	problems  []Problem
+	lookupEnv func(string) (string, bool)
+}
+
+func (v *validator) add(path, format string, args ...any) {
+	v.problems = append(v.problems, Problem{Path: path, Message: fmt.Sprintf(format, args...)})
+}
+
+// validate checks cfg in schema order, resolves secrets and parses
+// durations. It returns every problem found.
+func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
+	v := &validator{lookupEnv: lookupEnv}
+
+	// server
+	v.listen("server.listen", cfg.Server.Listen)
+	v.enum("server.transport", cfg.Server.Transport, "streamable-http", "stdio")
+	if f := cfg.Server.InstructionsFile; f != "" {
+		if !absClean(f) {
+			v.add("server.instructions_file", msgAbsClean)
+		} else if !readableRegularFile(f) {
+			v.add("server.instructions_file", "cannot read file %s", f)
+		}
+	}
+
+	// storage
+	s := &cfg.Storage
+	v.enum("storage.type", s.Type, "s3")
+	v.endpoint("storage.endpoint", s.Endpoint)
+	v.required("storage.region", s.Region)
+	if v.required("storage.bucket", s.Bucket) && (len(s.Bucket) < 3 || len(s.Bucket) > 63 || !bucketRe.MatchString(s.Bucket)) {
+		v.add("storage.bucket", msgFormat)
+	}
+	v.prefix("storage.prefix", s.Prefix)
+	s.AccessKey, _ = v.secret("storage.", "access_key", s.AccessKeyEnv, s.AccessKeyFile)
+	s.SecretKey, _ = v.secret("storage.", "secret_key", s.SecretKeyEnv, s.SecretKeyFile)
+	s.RequestTimeoutDuration = v.duration("storage.request_timeout", s.RequestTimeout, time.Second, 5*time.Minute)
+	v.intRange("storage.max_retries", s.MaxRetries, 0, 10)
+	v.enum("storage.conditional_writes", s.ConditionalWrites, "auto", "none", "create", "full")
+
+	// mirror
+	m := &cfg.Mirror
+	mirrorOK := v.path("mirror.directory", m.Directory)
+	m.PollIntervalDuration = v.duration("mirror.poll_interval", m.PollInterval, 5*time.Second, 24*time.Hour)
+	v.intRange("mirror.download_concurrency", m.DownloadConcurrency, 1, 32)
+	v.intRange("mirror.max_note_size_bytes", m.MaxNoteSizeBytes, 1, 67108864)
+	v.intRange("mirror.deletion_guard_percentage", m.DeletionGuardPercentage, 1, 100)
+	v.patterns("mirror.exclude", m.Exclude)
+
+	// index
+	if v.path("index.database", cfg.Index.Database) {
+		if !strings.HasSuffix(cfg.Index.Database, ".db") {
+			v.add("index.database", "must end in .db")
+		}
+		if mirrorOK && inside(m.Directory, filepath.Dir(cfg.Index.Database)) {
+			v.add("index.database", "must not be inside mirror.directory")
+		}
+	}
+
+	// history
+	h := &cfg.History
+	if v.path("history.directory", h.Directory) && mirrorOK && inside(m.Directory, h.Directory) {
+		v.add("history.directory", "must not be inside mirror.directory")
+	}
+	v.intRange("history.retention_days", h.RetentionDays, 1, 3650)
+	v.intRange("history.minimum_revisions", h.MinimumRevisions, 1, 1000)
+
+	// clients
+	if len(cfg.Clients) == 0 {
+		v.add("clients", "at least one client is required")
+	}
+	seen := map[string]bool{}
+	for i := range cfg.Clients {
+		c := &cfg.Clients[i]
+		p := fmt.Sprintf("clients[%d].", i)
+		if v.required(p+"name", c.Name) {
+			if !clientNameRe.MatchString(c.Name) {
+				v.add(p+"name", msgFormat)
+			} else if seen[c.Name] {
+				v.add(p+"name", "duplicate client name %q", c.Name)
+			}
+			seen[c.Name] = true
+		}
+		token, tokenPath := v.secret(p, "token", c.TokenEnv, c.TokenFile)
+		if tokenPath != "" && len(token.Value()) < minTokenLen {
+			v.add(tokenPath, "token must be at least %d bytes", minTokenLen)
+		}
+		c.Token = token
+		v.patterns(p+"permissions.read", c.Permissions.Read)
+		v.patterns(p+"permissions.write", c.Permissions.Write)
+		v.patterns(p+"permissions.deny", c.Permissions.Deny)
+		v.enum(p+"permissions.write_mode", c.Permissions.WriteMode, "read_only", "create_only", "guarded", "conditional")
+		for j, tool := range c.Permissions.Tools {
+			if !toolRe.MatchString(tool) {
+				v.add(fmt.Sprintf("%spermissions.tools[%d]", p, j), msgFormat)
+			}
+		}
+	}
+
+	// logging
+	v.enum("logging.level", cfg.Logging.Level, "debug", "info", "warn", "error")
+	v.enum("logging.format", cfg.Logging.Format, "json", "text")
+
+	return v.problems
+}
+
+// required reports an empty value and returns whether the value is present.
+func (v *validator) required(path, value string) bool {
+	if value == "" {
+		v.add(path, msgRequired)
+		return false
+	}
+	return true
+}
+
+func (v *validator) enum(path, value string, allowed ...string) {
+	if !v.required(path, value) {
+		return
+	}
+	for _, a := range allowed {
+		if value == a {
+			return
+		}
+	}
+	v.add(path, "must be one of %s", strings.Join(allowed, ", "))
+}
+
+func (v *validator) intRange(path string, value, lo, hi int) {
+	if value < lo || value > hi {
+		v.add(path, "must be between %d and %d", lo, hi)
+	}
+}
+
+func (v *validator) duration(path, value string, lo, hi time.Duration) time.Duration {
+	if !v.required(path, value) {
+		return 0
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		v.add(path, "invalid duration %q", value)
+		return 0
+	}
+	if d < lo || d > hi {
+		v.add(path, "must be between %s and %s", lo, hi)
+	}
+	return d
+}
+
+// path checks a required absolute, clean path and returns whether it is valid.
+func (v *validator) path(path, value string) bool {
+	if !v.required(path, value) {
+		return false
+	}
+	if !absClean(value) {
+		v.add(path, msgAbsClean)
+		return false
+	}
+	return true
+}
+
+func (v *validator) listen(path, value string) {
+	if !v.required(path, value) {
+		return
+	}
+	_, port, err := net.SplitHostPort(value)
+	if err == nil {
+		var n int
+		n, err = strconv.Atoi(port)
+		if err == nil && (n < 1 || n > 65535) {
+			err = fmt.Errorf("port out of range")
+		}
+	}
+	if err != nil {
+		v.add(path, "must be host:port with a port between 1 and 65535")
+	}
+}
+
+func (v *validator) endpoint(path, value string) {
+	if !v.required(path, value) {
+		return
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery {
+		v.add(path, "must be an http or https URL with a host")
+	}
+}
+
+func (v *validator) prefix(path, value string) {
+	if value == "" {
+		return
+	}
+	if strings.HasPrefix(value, "/") {
+		v.add(path, `must not start with "/"`)
+	}
+	if !strings.HasSuffix(value, "/") {
+		v.add(path, `must end with "/"`)
+	}
+	if hasBackslashOrControl(value) {
+		v.add(path, `must not contain "\" or control characters`)
+	}
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(value, "/"), "/")
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			v.add(path, `must not contain empty, "." or ".." segments`)
+			break
+		}
+	}
+}
+
+func (v *validator) patterns(path string, values []string) {
+	for i, p := range values {
+		if p == "" || strings.HasPrefix(p, "/") || hasBackslashOrControl(p) {
+			v.add(fmt.Sprintf("%s[%d]", path, i), "invalid pattern %q", p)
+		}
+	}
+}
+
+// secret resolves the secret <name> under prefix from exactly one of
+// <name>_env or <name>_file. It returns the secret (empty on failure) and the
+// path of the key that was set, or "" when the key choice itself is invalid.
+// Messages name the variable or file but never the value.
+func (v *validator) secret(prefix, name, env, file string) (Secret, string) {
+	envPath, filePath := prefix+name+"_env", prefix+name+"_file"
+	switch {
+	case env == "" && file == "":
+		v.add(envPath, "one of %s_env or %s_file is required", name, name)
+		return Secret{}, ""
+	case env != "" && file != "":
+		v.add(envPath, "set only one of %s_env or %s_file", name, name)
+		return Secret{}, ""
+	case env != "":
+		val, ok := v.lookupEnv(env)
+		if !ok {
+			v.add(envPath, "environment variable %s is not set", env)
+			return Secret{}, ""
+		}
+		if val == "" {
+			v.add(envPath, "environment variable %s is empty", env)
+			return Secret{}, ""
+		}
+		return newSecret(val), envPath
+	default:
+		if !absClean(file) {
+			v.add(filePath, msgAbsClean)
+			return Secret{}, ""
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			v.add(filePath, "cannot read file %s", file)
+			return Secret{}, ""
+		}
+		val := string(data)
+		if s, ok := strings.CutSuffix(val, "\r\n"); ok {
+			val = s
+		} else {
+			val = strings.TrimSuffix(val, "\n")
+		}
+		if val == "" {
+			v.add(filePath, "file %s is empty", file)
+			return Secret{}, ""
+		}
+		return newSecret(val), filePath
+	}
+}
+
+func absClean(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p
+}
+
+// inside reports whether p equals dir or lies below it.
+func inside(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func readableRegularFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	return err == nil && info.Mode().IsRegular()
+}
+
+func hasBackslashOrControl(s string) bool {
+	for _, r := range s {
+		if r == '\\' || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}

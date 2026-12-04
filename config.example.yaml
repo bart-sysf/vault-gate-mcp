@@ -1,0 +1,98 @@
+# Vault Gate MCP example configuration.
+#
+# Copy this file to config.yaml and adjust it. Keys that are commented out
+# show their default or an optional alternative. Unknown keys are rejected.
+# Durations use Go syntax, for example 30s, 5m or 24h.
+
+server:
+  # Address the HTTP server listens on (host:port).
+  listen: "0.0.0.0:8080"
+  # MCP transport: streamable-http or stdio.
+  transport: streamable-http
+  # Optional file with server instructions shown to MCP clients
+  # (absolute path to a readable file).
+  # instructions_file: /config/instructions.md
+
+storage:
+  # Only "s3" (any S3-compatible object storage) is supported.
+  type: s3
+  # Base URL of the S3 API (http or https).
+  endpoint: "https://s3.example.com"
+  region: "us-east-1"
+  bucket: "obsidian-vault"
+  # Optional key prefix of the vault inside the bucket. It must end with "/"
+  # and must not start with "/". Empty means the bucket root.
+  prefix: ""
+  # Use path-style requests (https://host/bucket/key) instead of
+  # virtual-hosted-style requests (https://bucket.host/key).
+  path_style: false
+  # Disable TLS certificate verification. Only for testing; a warning is
+  # logged at startup when enabled.
+  tls_insecure_skip_verify: false
+  # Each secret is read from exactly one of an environment variable (*_env)
+  # or a file (*_file, absolute path; one trailing newline is stripped).
+  access_key_env: S3_ACCESS_KEY_ID
+  # access_key_file: /run/secrets/s3_access_key_id
+  secret_key_env: S3_SECRET_ACCESS_KEY
+  # secret_key_file: /run/secrets/s3_secret_access_key
+  # Timeout for a single storage request (1s to 5m).
+  request_timeout: 30s
+  # Retries for a failed storage request (0 to 10).
+  max_retries: 3
+  # Conditional-write support of the backend: auto (detect at startup),
+  # none, create (If-None-Match only) or full (If-None-Match and If-Match).
+  conditional_writes: auto
+
+mirror:
+  # Local copy of the vault. Must not contain the index or history.
+  directory: /data/mirror
+  # How often the remote vault is checked for changes (5s to 24h).
+  poll_interval: 30s
+  # Parallel downloads during synchronization (1 to 32).
+  download_concurrency: 4
+  # Notes larger than this are skipped (1 to 67108864 bytes).
+  max_note_size_bytes: 2097152
+  # Abort a synchronization that would delete more than this percentage of
+  # the mirrored notes (1 to 100).
+  deletion_guard_percentage: 20
+  # Extra paths to ignore, in addition to the built-in exclusions
+  # (hidden paths and non-Markdown objects). Patterns are vault-relative.
+  exclude: []
+  # exclude:
+  #   - "Templates/**"
+
+index:
+  # SQLite search index (absolute path ending in .db).
+  database: /data/index.db
+
+history:
+  # Backups of notes taken before the server changes them.
+  directory: /data/history
+  # Keep backups for this many days (1 to 3650) ...
+  retention_days: 90
+  # ... but always keep at least this many revisions per note (1 to 1000).
+  minimum_revisions: 10
+
+# MCP clients allowed to connect. Each needs its own bearer token of at least
+# 32 bytes, for example generated with: openssl rand -hex 32
+clients:
+  - name: agent
+    token_env: AGENT_MCP_TOKEN
+    # token_file: /run/secrets/agent_mcp_token
+    permissions:
+      # Vault-relative path patterns the client may read, write, or never
+      # access. Deny always wins.
+      read:
+        - "**"
+      write: []
+      deny: []
+      # read_only, create_only, guarded or conditional.
+      write_mode: read_only
+      # Tools the client may call; empty means all tools.
+      tools: []
+
+logging:
+  # debug, info, warn or error.
+  level: info
+  # json or text. Logs always go to stderr.
+  format: json
