@@ -1,0 +1,8 @@
+.git
+.github
+.env
+docs
+*.md
+!README.md
+config.yaml
+/data
