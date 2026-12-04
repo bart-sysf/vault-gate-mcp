@@ -321,6 +321,8 @@ func (s *Syncer) Poll(ctx context.Context) (res PollResult, err error) {
 	if err != nil {
 		return res, err
 	}
+	// Removals finish their row once the file is gone, even while stopping.
+	rctx := context.WithoutCancel(ctx)
 	n := len(rows)
 	var deletions []string
 	for p := range rows {
@@ -328,7 +330,7 @@ func (s *Syncer) Poll(ctx context.Context) (res PollResult, err error) {
 			continue
 		}
 		if _, ok := listed[s.cfg.Prefix+p]; ok {
-			if err := s.removeLocal(ctx, p, rows); err != nil {
+			if err := s.removeLocal(rctx, p, rows); err != nil {
 				return res, err
 			}
 			delete(rows, p)
@@ -345,7 +347,7 @@ func (s *Syncer) Poll(ctx context.Context) (res PollResult, err error) {
 	} else {
 		stamp := start.UTC().Format(StampLayout)
 		for _, p := range deletions {
-			if err := s.deleteNote(ctx, stamp, p); err != nil {
+			if err := s.deleteNote(rctx, stamp, p); err != nil {
 				return res, err
 			}
 			delete(rows, p)
@@ -442,6 +444,10 @@ func (s *Syncer) fetch(ctx context.Context, jobs []job, res *PollResult, skips m
 	if len(jobs) == 0 {
 		return nil
 	}
+	// Stop fetching after a local error: further files would be written
+	// without their rows.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	jobc := make(chan job)
 	results := make(chan result)
 	var wg sync.WaitGroup
@@ -472,7 +478,9 @@ func (s *Syncer) fetch(ctx context.Context, jobs []job, res *PollResult, skips m
 		if firstErr != nil {
 			continue // drain so the workers can finish
 		}
-		firstErr = s.apply(ctx, r, res, skips, rows)
+		if firstErr = s.apply(ctx, r, res, skips, rows); firstErr != nil {
+			cancel()
+		}
 	}
 	return firstErr
 }

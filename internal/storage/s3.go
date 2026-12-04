@@ -119,10 +119,20 @@ func (s *S3) List(ctx context.Context, prefix string, fn func(Object) error) err
 		Prefix:  aws.String(prefix),
 		MaxKeys: aws.Int32(s.pageSize),
 	})
+	var prevToken string
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
 			return fmt.Errorf("storage: list %q: %w", prefix, err)
+		}
+		// The paginator stops quietly on a truncated page without a token and
+		// loops on a repeated one; either would be an incomplete listing.
+		if aws.ToBool(page.IsTruncated) {
+			token := aws.ToString(page.NextContinuationToken)
+			if token == "" || token == prevToken {
+				return fmt.Errorf("storage: list %q: backend returned broken pagination", prefix)
+			}
+			prevToken = token
 		}
 		for _, o := range page.Contents {
 			obj := Object{

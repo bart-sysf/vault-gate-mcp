@@ -343,3 +343,35 @@ func TestS3SendsOnlyAllowedOperations(t *testing.T) {
 		t.Errorf("requests = %d, want 5 (2 list pages, get, head, put)", n)
 	}
 }
+
+func TestS3ListRejectsBrokenPagination(t *testing.T) {
+	cases := map[string]func(w http.ResponseWriter, r *http.Request){
+		"truncated without token": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, listXML(true, "", "vault/a.md"))
+		},
+		"repeated token": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, listXML(true, "same", "vault/a.md"))
+		},
+	}
+	for name, h := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{handle: func(w http.ResponseWriter, r *http.Request, n int) {
+				if n > 10 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/xml")
+				h(w, r)
+			}}
+			srv := httptest.NewServer(rec)
+			defer srv.Close()
+			_, err := collect(t, newTestS3(t, srv.URL, func(c *config.Storage) { c.MaxRetries = 0 }, WithPageSize(2)))
+			if err == nil || !strings.Contains(err.Error(), "pagination") {
+				t.Fatalf("err = %v, want a pagination error", err)
+			}
+			if n := rec.count(); n > 2 {
+				t.Errorf("requests = %d, want at most 2", n)
+			}
+		})
+	}
+}
