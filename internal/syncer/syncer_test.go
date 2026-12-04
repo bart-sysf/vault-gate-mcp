@@ -54,6 +54,7 @@ type env struct {
 	t                         *testing.T
 	mirrorDir, histDir, dbDir string
 	st                        *storage.Memory
+	remote                    storage.Storage // used instead of st when set
 	cfg                       Config
 	m                         *mirror.Mirror
 	h                         *history.History
@@ -117,8 +118,12 @@ func (e *env) open() {
 		e.logs = &syncedBuffer{}
 	}
 	log := slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var st storage.Storage = e.st
+	if e.remote != nil {
+		st = e.remote
+	}
 	e.s, err = New(context.Background(), e.cfg, Deps{
-		Storage: e.st, Mirror: e.m, History: e.h, Index: e.x, Log: log,
+		Storage: st, Mirror: e.m, History: e.h, Index: e.x, Log: log,
 		Now: func() time.Time { return e.now },
 	})
 	if err != nil {

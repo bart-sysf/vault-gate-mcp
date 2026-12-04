@@ -66,6 +66,72 @@ jobs:
       - name: Build
         run: go build ./...
 
+  integration:
+    if: github.actor != 'dependabot[bot]'
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GARAGE_IMAGE: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Start S3-compatible server (Garage)
+        run: |
+          key_id="GK$(openssl rand -hex 12)"
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          cat > "$RUNNER_TEMP/garage.toml" <<EOF
+          metadata_dir = "/var/lib/garage/meta"
+          data_dir = "/var/lib/garage/data"
+          db_engine = "sqlite"
+          replication_factor = 1
+          rpc_bind_addr = "0.0.0.0:3901"
+          rpc_public_addr = "127.0.0.1:3901"
+          rpc_secret = "$(openssl rand -hex 32)"
+
+          [s3_api]
+          s3_region = "garage"
+          api_bind_addr = "0.0.0.0:3900"
+          root_domain = ".s3.garage.localhost"
+          EOF
+          docker run -d --name garage -p 127.0.0.1:3900:3900 \
+            --tmpfs /var/lib/garage \
+            -v "$RUNNER_TEMP/garage.toml:/etc/garage.toml:ro" \
+            -e GARAGE_DEFAULT_ACCESS_KEY="$key_id" \
+            -e GARAGE_DEFAULT_SECRET_KEY="$secret" \
+            -e GARAGE_DEFAULT_BUCKET=vault-gate-test \
+            "$GARAGE_IMAGE" /garage server --single-node --default-bucket
+          for _ in $(seq 1 30); do
+            if docker exec garage /garage bucket info vault-gate-test >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec garage /garage bucket info vault-gate-test >/dev/null
+          {
+            echo "VAULT_GATE_TEST_S3_ACCESS_KEY=$key_id"
+            echo "VAULT_GATE_TEST_S3_SECRET_KEY=$secret"
+          } >> "$GITHUB_ENV"
+
+      - name: Run integration tests
+        env:
+          VAULT_GATE_TEST_S3_ENDPOINT: http://127.0.0.1:3900
+          VAULT_GATE_TEST_S3_REGION: garage
+          VAULT_GATE_TEST_S3_BUCKET: vault-gate-test
+        run: go test -race -count=1 -v -run Integration ./internal/storage ./internal/syncer
+
+      - name: Show server logs
+        if: failure()
+        run: docker logs garage
+
   image:
     if: github.actor != 'dependabot[bot]'
     name: Build image
