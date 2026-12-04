@@ -8,8 +8,8 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 
 | # | Milestone | Outcome | Status |
 |---|---|---|---|
-| M0 | Compatibility research | Known storage and sync-plugin constraints, recorded before code depends on them | Planned |
-| M1 | Skeleton | Configured container starts and reports healthy | Planned |
+| M0 | Compatibility research | Known storage and sync-plugin constraints, recorded before code depends on them | Done (in M1) |
+| M1 | Skeleton | Configured container starts and reports healthy | Done |
 | M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Planned |
 | M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Planned |
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Planned |
@@ -19,13 +19,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 
 ### M0 — Compatibility research
 
-Answer the questions later milestones depend on, and record the answers where the later milestones can use them:
-
-- How S3-based Obsidian sync plugins store a vault: object metadata they rely on, reserved or hidden objects, key encoding, and what must be preserved or excluded.
-- Which conditional-write and versioning features S3-compatible backends offer (for example `If-None-Match` and `If-Match` on `PutObject`), and how the server can detect them or have them declared in configuration.
-- Current APIs of the MCP Go SDK, the AWS SDK for Go v2 and `modernc.org/sqlite` (FTS5 support).
-
-This milestone produces no code; its findings feed M2, M4 and M5.
+The research was done while planning M1 and delivered with it. Its findings (storage requirements, backend and sync-plugin behavior, and the design consequences for later milestones) are in [compatibility.md](compatibility.md).
 
 ### M1 — Skeleton
 
@@ -40,6 +34,7 @@ This milestone produces no code; its findings feed M2, M4 and M5.
 
 - S3 storage adapter limited to `ListObjectsV2`, `GetObject`, `HeadObject` and `PutObject`, with timeouts and bounded retries.
 - Path validation and the global exclusions (`.obsidian/`, `.trash/`, `.git/`, hidden paths).
+- Built-in exclusions and `mirror.exclude` glob semantics.
 - Initial and periodic synchronization: paginated listing, change detection, atomic local replacement, deletion reconciliation with a deletion guard, and offline behaviour.
 - SQLite in WAL mode with the `notes` table and FTS5 index; a full rebuild that never touches S3.
 - Integration tests against an S3-compatible server running in Docker, alongside a mock storage adapter.
@@ -60,6 +55,7 @@ This is the first milestone worth deploying.
 - Content revisions (`sha256:` of the exact content) on every read.
 - `create_only` write mode: server-generated, collision-resistant filenames and an existence check before upload, documented as non-atomic unless the backend supports conditional creates.
 - `create_note` and `propose_note_update`.
+- Conditional-write capability probe (`storage.conditional_writes: auto`), see compatibility notes.
 - Operation journal with reconciliation after ambiguous failures and the `OUTCOME_UNCERTAIN` error.
 
 ### M5 — Guarded updates

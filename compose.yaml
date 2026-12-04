@@ -1,0 +1,23 @@
+services:
+  vault-gate-mcp:
+    image: vault-gate-mcp:local
+    build: .
+    restart: unless-stopped
+    command: ["--config", "/config/config.yaml"]
+    env_file: [.env]
+    volumes:
+      - vault-gate-data:/data
+      - ./config.yaml:/config/config.yaml:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/vault-gate-mcp", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  vault-gate-data:

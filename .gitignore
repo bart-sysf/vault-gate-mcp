@@ -1,0 +1,8 @@
+.env
+config.yaml
+/bin/
+*.test
+*.out
+/data/
+go.work
+go.work.sum
