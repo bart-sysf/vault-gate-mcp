@@ -110,7 +110,7 @@ func newAppWith(t *testing.T, cfg *config.Config, st *storage.Memory) (*App, *sy
 		t.Fatal(err)
 	}
 	logs := &syncedBuffer{}
-	a, err := NewWithStorage(cfg, slog.New(slog.NewJSONHandler(logs, nil)), st)
+	a, err := NewWithStorage(cfg, slog.New(slog.NewJSONHandler(logs, nil)), "test", st)
 	if err != nil {
 		t.Fatalf("NewWithStorage: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestReadyzFollowsSync(t *testing.T) {
 func TestSecondInstanceFailsOnLock(t *testing.T) {
 	cfg := testConfig(t)
 	a, _, _ := newAppWith(t, cfg, storage.NewMemory())
-	_, err := NewWithStorage(cfg, slog.New(slog.DiscardHandler), storage.NewMemory())
+	_, err := NewWithStorage(cfg, slog.New(slog.DiscardHandler), "test", storage.NewMemory())
 	if !errors.Is(err, lock.ErrLocked) {
 		t.Fatalf("second NewWithStorage err = %v, want lock.ErrLocked", err)
 	}
