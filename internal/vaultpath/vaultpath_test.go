@@ -85,7 +85,7 @@ func TestClassify(t *testing.T) {
 		{"vault/a/../b.md", Excluded},
 		{"vault/image.png", Excluded},
 		{"vault/Note.MD", Excluded},
-		{"vault/_remotely-save-metadata-on-remote.json", Excluded},
+		{"vault/_sync-metadata-on-remote.json", Excluded},
 		{"vault/a//b.md", InvalidPath},
 		{"vault//a.md", InvalidPath},
 		{`vault/a\b.md`, InvalidPath},

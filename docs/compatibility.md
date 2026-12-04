@@ -8,7 +8,7 @@ Sources were read on 2026-12-04. Each fact names its source and the version it a
 
 - The server needs only four S3 operations: `ListObjectsV2`, `GetObject`, `HeadObject` and `PutObject`.
 - Conditional writes are optional. Where a backend supports them, `PutObject` with `If-None-Match: *` creates an object only when the key is absent (otherwise `412 Precondition Failed`), and `If-Match: <etag>` overwrites only a matching version. A `409 ConditionalRequestConflict` means the request should be retried. Sources: `PutObjectInput.IfNoneMatch` in aws-sdk-go-v2 `service/s3/api_op_PutObject.go` (`service/s3` v1.117.1), and the [AWS S3 conditional requests guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-requests.html).
-- Request checksums: aws-sdk-go-v2 calculates request checksums by default (`RequestChecksumCalculationWhenSupported`), and for `PutObject` it can send `aws-chunked` trailing checksums. `RequestChecksumCalculationWhenRequired` turns that off unless an operation requires it, which some S3-compatible servers need. Source: aws-sdk-go-v2 `aws/checksum.go`. The default the server uses is decided in M2 after integration testing.
+- Request checksums: aws-sdk-go-v2 calculates request checksums by default (`RequestChecksumCalculationWhenSupported`), and for `PutObject` it can send `aws-chunked` trailing checksums. `RequestChecksumCalculationWhenRequired` turns that off unless an operation requires it, which some S3-compatible servers need. Source: aws-sdk-go-v2 `aws/checksum.go`. The server uses `WhenRequired` for request checksum calculation and response validation.
 - The server never relies on ETag format or on `LastModified` precision beyond seconds (see [Design consequences](#design-consequences)).
 
 ## Backend notes
