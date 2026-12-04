@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/app"
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
 	"github.com/bart-sysf/vault-gate-mcp/internal/logging"
 )
 
@@ -36,8 +38,13 @@ func main() {
 // runtime failure, 2 on a usage or configuration error. stdout is used only
 // by --version; everything else goes to stderr.
 func run(args []string, env func(string) (string, bool), stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "healthcheck" {
-		return healthcheck(args[1:], stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "healthcheck":
+			return healthcheck(args[1:], stderr)
+		case "rebuild-index":
+			return rebuildIndex(args[1:], env, stderr)
+		}
 	}
 
 	fs := flag.NewFlagSet("vault-gate-mcp", flag.ContinueOnError)
@@ -45,7 +52,7 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 	configPath := fs.String("config", defaultConfig, "path to the YAML configuration file")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage:\n  vault-gate-mcp [--config <path>]\n  vault-gate-mcp --version\n  vault-gate-mcp healthcheck [--url <url>]\n\nFlags:\n")
+		fmt.Fprintf(stderr, "Usage:\n  vault-gate-mcp [--config <path>]\n  vault-gate-mcp --version\n  vault-gate-mcp healthcheck [--url <url>]\n  vault-gate-mcp rebuild-index [--config <path>]\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if code, ok := parseFlags(fs, args, stderr); !ok {
@@ -56,23 +63,9 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 		return 0
 	}
 
-	cfg, err := config.Load(*configPath, env)
-	if err != nil {
-		var ve *config.ValidationError
-		if errors.As(err, &ve) {
-			for _, line := range ve.Lines() {
-				fmt.Fprintln(stderr, line)
-			}
-		} else {
-			fmt.Fprintf(stderr, "config: %v\n", err)
-		}
-		return 2
-	}
-
-	log, err := logging.New(stderr, cfg.Logging.Level, cfg.Logging.Format)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
+	cfg, log, code := loadConfig(*configPath, env, stderr)
+	if cfg == nil {
+		return code
 	}
 	log.Info("starting",
 		"version", version,
@@ -117,6 +110,62 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 		return 1
 	}
 	log.Info("stopped")
+	return 0
+}
+
+// loadConfig loads and validates the configuration and builds the logger.
+// On failure it reports the problems on stderr and returns exit code 2.
+func loadConfig(path string, env func(string) (string, bool), stderr io.Writer) (*config.Config, *slog.Logger, int) {
+	cfg, err := config.Load(path, env)
+	if err != nil {
+		var ve *config.ValidationError
+		if errors.As(err, &ve) {
+			for _, line := range ve.Lines() {
+				fmt.Fprintln(stderr, line)
+			}
+		} else {
+			fmt.Fprintf(stderr, "config: %v\n", err)
+		}
+		return nil, nil, 2
+	}
+	log, err := logging.New(stderr, cfg.Logging.Level, cfg.Logging.Format)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, nil, 2
+	}
+	return cfg, log, 0
+}
+
+// rebuildIndex empties the index and rebuilds it from the mirror. It never
+// contacts storage. Exit codes: 0 done, 1 runtime failure (including a held
+// lock), 2 usage or configuration error.
+func rebuildIndex(args []string, env func(string) (string, bool), stderr io.Writer) int {
+	fs := flag.NewFlagSet("vault-gate-mcp rebuild-index", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", defaultConfig, "path to the YAML configuration file")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage:\n  vault-gate-mcp rebuild-index [--config <path>]\n\nFlags:\n")
+		fs.PrintDefaults()
+	}
+	if code, ok := parseFlags(fs, args, stderr); !ok {
+		return code
+	}
+	cfg, log, code := loadConfig(*configPath, env, stderr)
+	if cfg == nil {
+		return code
+	}
+	if err := app.EnsureDirs(cfg); err != nil {
+		log.Error("rebuild failed", "error", err)
+		return 1
+	}
+	if _, err := app.RebuildIndex(context.Background(), cfg, log); err != nil {
+		if errors.Is(err, lock.ErrLocked) {
+			log.Error("index is in use by another process")
+			return 1
+		}
+		log.Error("rebuild failed", "error", err)
+		return 1
+	}
 	return 0
 }
 

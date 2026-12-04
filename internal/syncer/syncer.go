@@ -80,8 +80,8 @@ func New(ctx context.Context, cfg Config, d Deps) (*Syncer, error) {
 	if d.Storage == nil || d.Mirror == nil || d.History == nil || d.Index == nil || d.Log == nil {
 		return nil, errors.New("syncer: missing dependency")
 	}
-	if cfg.DownloadConcurrency < 1 || cfg.MaxNoteSize < 1 {
-		return nil, errors.New("syncer: download concurrency and maximum note size must be positive")
+	if cfg.DownloadConcurrency < 1 || cfg.MaxNoteSize < 1 || cfg.PollInterval <= 0 {
+		return nil, errors.New("syncer: download concurrency, maximum note size and poll interval must be positive")
 	}
 	if d.Now == nil {
 		d.Now = time.Now

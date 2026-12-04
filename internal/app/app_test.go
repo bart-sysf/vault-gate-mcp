@@ -8,13 +8,17 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
+	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
 )
 
 // client avoids keep-alive connections: http.Server.Shutdown treats an
@@ -28,6 +32,7 @@ func testConfig(t *testing.T) *config.Config {
 	cfg.Mirror.Directory = filepath.Join(root, "mirror")
 	cfg.History.Directory = filepath.Join(root, "history")
 	cfg.Index.Database = filepath.Join(root, "state", "index.db")
+	cfg.Mirror.PollIntervalDuration = 30 * time.Second // set by validation in production
 	return cfg
 }
 
@@ -75,22 +80,182 @@ func TestEnsureDirsNotADirectory(t *testing.T) {
 	}
 }
 
-func newApp(t *testing.T) (*App, *bytes.Buffer) {
+// syncedBuffer is a log sink safe for the sync goroutine.
+type syncedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func newApp(t *testing.T) (*App, *syncedBuffer) {
 	t.Helper()
+	a, logs, _ := newAppWith(t, testConfig(t), storage.NewMemory())
+	return a, logs
+}
+
+func newAppWith(t *testing.T, cfg *config.Config, st *storage.Memory) (*App, *syncedBuffer, *storage.Memory) {
+	t.Helper()
+	if err := EnsureDirs(cfg); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncedBuffer{}
+	a, err := NewWithStorage(cfg, slog.New(slog.NewJSONHandler(logs, nil)), st)
+	if err != nil {
+		t.Fatalf("NewWithStorage: %v", err)
+	}
+	return a, logs, st
+}
+
+func readyz(t *testing.T, h http.Handler) (int, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	return rec.Code, strings.TrimSpace(rec.Body.String())
+}
+
+func serve(t *testing.T, a *App) (cancel func() error) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Serve(ctx, ln) }()
+	return func() error {
+		stop()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(ShutdownTimeout + time.Second):
+			t.Fatal("Serve did not return")
+			return nil
+		}
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met within 5s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestReadyzFollowsSync(t *testing.T) {
+	cfg := testConfig(t)
+	st := storage.NewMemory()
+	st.Set("a.md", []byte("# A\n"), time.Now())
+	a, _, _ := newAppWith(t, cfg, st)
+	if code, body := readyz(t, a.handler); code != http.StatusServiceUnavailable || body != `{"ready":false,"reason":"initial_sync_pending"}` {
+		t.Fatalf("before a poll: %d %s", code, body)
+	}
+	stop := serve(t, a)
+	waitFor(t, func() bool { code, _ := readyz(t, a.handler); return code == http.StatusOK })
+	if code, body := readyz(t, a.handler); code != http.StatusOK || body != `{"ready":true}` {
+		t.Errorf("after a poll: %d %s", code, body)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Mirror.Directory, "a.md")); err != nil {
+		t.Errorf("note not mirrored: %v", err)
+	}
+
+	// After a restart with persisted state the server is ready at once, even
+	// with storage unreachable.
+	down := storage.NewMemory()
+	down.FailList(errors.New("unreachable"))
+	b, _, _ := newAppWith(t, cfg, down)
+	defer b.Close()
+	if code, body := readyz(t, b.handler); code != http.StatusOK || body != `{"ready":true}` {
+		t.Errorf("after restart: %d %s", code, body)
+	}
+}
+
+func TestSecondInstanceFailsOnLock(t *testing.T) {
+	cfg := testConfig(t)
+	a, _, _ := newAppWith(t, cfg, storage.NewMemory())
+	_, err := NewWithStorage(cfg, slog.New(slog.DiscardHandler), storage.NewMemory())
+	if !errors.Is(err, lock.ErrLocked) {
+		t.Fatalf("second NewWithStorage err = %v, want lock.ErrLocked", err)
+	}
+	if _, err := RebuildIndex(context.Background(), cfg, slog.New(slog.DiscardHandler)); !errors.Is(err, lock.ErrLocked) {
+		t.Fatalf("RebuildIndex err = %v, want lock.ErrLocked", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, _, _ := newAppWith(t, cfg, storage.NewMemory())
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopDuringDownload(t *testing.T) {
+	cfg := testConfig(t)
+	st := storage.NewMemory()
+	st.Set("a.md", []byte("# A\n"), time.Now())
+	release := st.BlockGet("a.md")
+	defer release()
+	a, _, _ := newAppWith(t, cfg, st)
+	stop := serve(t, a)
+	waitFor(t, func() bool { return st.Gets() > 0 })
+	start := time.Now()
+	if err := stop(); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("shutdown took %v", d)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRebuildIndex(t *testing.T) {
 	cfg := testConfig(t)
 	if err := EnsureDirs(cfg); err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	a, err := New(cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
-	if err != nil {
-		t.Fatalf("New: %v", err)
+	for _, rel := range []string{"a.md", "x/b.md"} {
+		p := filepath.Join(cfg.Mirror.Directory, filepath.FromSlash(rel))
+		_ = os.MkdirAll(filepath.Dir(p), 0o700)
+		if err := os.WriteFile(p, []byte("note"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return a, &logs
+	var logs bytes.Buffer
+	n, err := RebuildIndex(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)))
+	if err != nil || n != 2 {
+		t.Fatalf("RebuildIndex = %d, %v", n, err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"index rebuilt","notes":2`) {
+		t.Errorf("logs = %s", logs.String())
+	}
 }
 
 func TestServeAndGracefulShutdown(t *testing.T) {
-	a, _ := newApp(t)
+	down := storage.NewMemory()
+	down.FailList(errors.New("unreachable")) // keeps /readyz at 503
+	a, _, _ := newAppWith(t, testConfig(t), down)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
