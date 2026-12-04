@@ -43,7 +43,8 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `mirror.download_concurrency` | int | `4` | 1–32 |
 | `mirror.max_note_size_bytes` | int | `2097152` | 1–67108864 |
 | `mirror.deletion_guard_percentage` | int | `20` | 1–100 |
-| `mirror.exclude` | list of strings | empty | non-empty patterns, no leading `/`, no `\` or control characters |
+| `mirror.deletion_guard_min_notes` | int | `10` | 0–1000000 |
+| `mirror.exclude` | list of strings | empty | valid glob patterns (see [Exclusions](#exclusions)) |
 | `index.database` | string | `/data/index.db` | absolute, clean path ending in `.db`, not inside `mirror.directory` |
 | `history.directory` | string | `/data/history` | absolute, clean path, not inside `mirror.directory` |
 | `history.retention_days` | int | `90` | 1–3650 |

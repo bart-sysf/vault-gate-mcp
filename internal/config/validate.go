@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/bart-sysf/vault-gate-mcp/internal/vaultpath"
 )
 
 const (
@@ -73,6 +75,7 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	v.intRange("mirror.download_concurrency", m.DownloadConcurrency, 1, 32)
 	v.intRange("mirror.max_note_size_bytes", m.MaxNoteSizeBytes, 1, 67108864)
 	v.intRange("mirror.deletion_guard_percentage", m.DeletionGuardPercentage, 1, 100)
+	v.intRange("mirror.deletion_guard_min_notes", m.DeletionGuardMinNotes, 0, 1000000)
 	v.patterns("mirror.exclude", m.Exclude)
 
 	// index
@@ -255,7 +258,7 @@ func (v *validator) prefix(path, value string) {
 
 func (v *validator) patterns(path string, values []string) {
 	for i, p := range values {
-		if p == "" || strings.HasPrefix(p, "/") || hasBackslashOrControl(p) {
+		if vaultpath.ValidatePattern(p) != nil {
 			v.add(fmt.Sprintf("%s[%d]", path, i), "invalid pattern %q", p)
 		}
 	}
