@@ -10,8 +10,15 @@ server:
   # MCP transport: streamable-http or stdio.
   transport: streamable-http
   # Optional file with server instructions shown to MCP clients
-  # (absolute path to a readable file).
+  # (absolute path to a readable file of at most 65536 bytes).
   # instructions_file: /config/instructions.md
+  # Browser origins allowed to call /mcp, compared exactly with the Origin
+  # header: lowercase scheme and host, no default port, no path. Requests
+  # without an Origin header are always allowed; any other origin gets 403.
+  allowed_origins: []
+  # With transport stdio: the client (by name) whose permissions apply to the
+  # stdio session. Must be empty with streamable-http.
+  # stdio_client: agent
 
 storage:
   # Only "s3" (any S3-compatible object storage) is supported.

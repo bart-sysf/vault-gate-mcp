@@ -81,10 +81,11 @@ type PollRecord struct {
 
 // Hit is one search result.
 type Hit struct {
-	Path    string
-	Title   string
-	Snippet string
-	Rank    float64
+	Path     string
+	Title    string
+	Revision string // the note's content_hash; set by SearchEach only
+	Snippet  string
+	Rank     float64
 }
 
 // ContentHash returns "sha256:" followed by the lowercase hex SHA-256 of data.
@@ -198,21 +199,15 @@ func (x *Index) UpdateRemoteMeta(ctx context.Context, p, etag, lastModified stri
 
 // Notes returns every note row keyed by path.
 func (x *Index) Notes(ctx context.Context) (map[string]Note, error) {
-	rows, err := x.db.QueryContext(ctx, `SELECT id, path, title, folder, content_hash, size_bytes, remote_etag,
-  remote_last_modified, remote_size, indexed_at, sync_state FROM notes`)
+	rows, err := x.db.QueryContext(ctx, "SELECT "+noteColumns+" FROM notes")
 	if err != nil {
 		return nil, fmt.Errorf("index: notes: %w", err)
 	}
 	defer rows.Close()
 	out := map[string]Note{}
 	for rows.Next() {
-		var n Note
-		var indexedAt string
-		if err := rows.Scan(&n.ID, &n.Path, &n.Title, &n.Folder, &n.ContentHash, &n.SizeBytes, &n.RemoteETag,
-			&n.RemoteLastModified, &n.RemoteSize, &indexedAt, &n.SyncState); err != nil {
-			return nil, fmt.Errorf("index: notes: %w", err)
-		}
-		if n.IndexedAt, err = time.Parse(time.RFC3339Nano, indexedAt); err != nil {
+		n, err := scanNote(rows)
+		if err != nil {
 			return nil, fmt.Errorf("index: notes: %w", err)
 		}
 		out[n.Path] = n

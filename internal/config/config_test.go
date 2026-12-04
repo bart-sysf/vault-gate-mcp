@@ -40,6 +40,7 @@ func fullEnv() map[string]string {
 		"S3_ACCESS_KEY_ID":     testAccess,
 		"S3_SECRET_ACCESS_KEY": testSecret,
 		"AGENT_MCP_TOKEN":      testToken,
+		"OTHER_MCP_TOKEN":      strings.Repeat("o", 32),
 	}
 }
 
@@ -97,7 +98,7 @@ func TestExplicitValuesKept(t *testing.T) {
 	yml := minimalYAML + `
     permissions: {write_mode: ""}
   - name: second
-    token_env: AGENT_MCP_TOKEN
+    token_env: OTHER_MCP_TOKEN
     permissions: {write_mode: guarded}
 `
 	yml = strings.Replace(yml, "  bucket:", "  max_retries: 0\n  path_style: true\n  bucket:", 1)
@@ -171,6 +172,18 @@ func TestValidationRules(t *testing.T) {
 	readable := filepath.Join(dir, "instructions.md")
 	if err := os.WriteFile(readable, []byte("hi"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	large := filepath.Join(dir, "large.md")
+	atLimit := filepath.Join(dir, "limit.md")
+	tokenFile := filepath.Join(dir, "token")
+	for p, data := range map[string]string{
+		large:     strings.Repeat("x", 65537),
+		atLimit:   strings.Repeat("x", 65536),
+		tokenFile: testToken + "\n",
+	} {
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cases := []struct {
 		name string
@@ -304,11 +317,11 @@ func TestValidationRules(t *testing.T) {
 			[]string{"clients[0].name: invalid format"}},
 		{"client name empty", strings.Replace(minimalYAML, "name: agent", `name: ""`, 1),
 			[]string{"clients[0].name: is required"}},
-		{"duplicate client", minimalYAML + "  - name: agent\n    token_env: AGENT_MCP_TOKEN\n",
+		{"duplicate client", minimalYAML + "  - name: agent\n    token_env: OTHER_MCP_TOKEN\n",
 			[]string{`clients[1].name: duplicate client name "agent"`}},
 		{"listen signed port", "server: {listen: \":+80\"}\n" + minimalYAML,
 			[]string{"server.listen: must be host:port with a port between 1 and 65535"}},
-		{"schema order across clients", minimalYAML + "    permissions: {write_mode: rw}\n  - name: Bad\n    token_env: AGENT_MCP_TOKEN\n",
+		{"schema order across clients", minimalYAML + "    permissions: {write_mode: rw}\n  - name: Bad\n    token_env: OTHER_MCP_TOKEN\n",
 			[]string{"clients[1].name: invalid format", "clients[0].permissions.write_mode: must be one of read_only, create_only, guarded, conditional"}},
 		{"client permissions", minimalYAML + "    permissions: {read: [\"/x\"], write: [\"\"], deny: [\"a\\\\b\"], write_mode: rw, tools: [read_note, Bad-Tool]}\n",
 			[]string{
@@ -318,6 +331,54 @@ func TestValidationRules(t *testing.T) {
 				"clients[0].permissions.write_mode: must be one of read_only, create_only, guarded, conditional",
 				"clients[0].permissions.tools[1]: invalid format",
 			}},
+		{"allowed origins valid", "server: {allowed_origins: [\"https://vault.example.com:8443\", \"http://localhost:3000\"]}\n" + minimalYAML, nil},
+		{"allowed origins invalid", "server: {allowed_origins: [\"https://x.com/\", \"https://Vault.example.com\", \"https://x.com:443\", \"http://x.com:80\", \"ftp://x.com\", \"https://\", \"https://u@x.com\", \"https://x.com?a=b\", \"https://x.com#f\", \"x.com\", \"HTTPS://x.com\"]}\n" + minimalYAML,
+			[]string{
+				"server.allowed_origins[0]: must be an origin such as https://example.com",
+				"server.allowed_origins[1]: must be lowercase without a default port",
+				"server.allowed_origins[2]: must be lowercase without a default port",
+				"server.allowed_origins[3]: must be lowercase without a default port",
+				"server.allowed_origins[4]: must be an origin such as https://example.com",
+				"server.allowed_origins[5]: must be an origin such as https://example.com",
+				"server.allowed_origins[6]: must be an origin such as https://example.com",
+				"server.allowed_origins[7]: must be an origin such as https://example.com",
+				"server.allowed_origins[8]: must be an origin such as https://example.com",
+				"server.allowed_origins[9]: must be an origin such as https://example.com",
+				"server.allowed_origins[10]: must be lowercase without a default port",
+			}},
+		{"allowed origins after instructions", "server: {instructions_file: notes.md, allowed_origins: [\"https://x.com/\"]}\n" + minimalYAML,
+			[]string{
+				"server.instructions_file: must be an absolute, clean path",
+				"server.allowed_origins[0]: must be an origin such as https://example.com",
+			}},
+		{"instructions too large", "server: {instructions_file: " + large + "}\n" + minimalYAML,
+			[]string{"server.instructions_file: file must be at most 65536 bytes"}},
+		{"instructions at limit", "server: {instructions_file: " + atLimit + "}\n" + minimalYAML, nil},
+		{"stdio client ok", "server: {transport: stdio, stdio_client: agent}\n" + minimalYAML, nil},
+		{"stdio client missing", "server: {transport: stdio}\n" + minimalYAML,
+			[]string{"server.stdio_client: must name a configured client"}},
+		{"stdio client unknown", "server: {transport: stdio, stdio_client: other}\n" + minimalYAML,
+			[]string{"server.stdio_client: must name a configured client"}},
+		{"stdio client with http", "server: {stdio_client: agent}\n" + minimalYAML,
+			[]string{"server.stdio_client: only valid with transport stdio"}},
+		{"stdio client invalid transport", "server: {transport: sse, stdio_client: nobody}\n" + minimalYAML,
+			[]string{"server.transport: must be one of streamable-http, stdio"}},
+		{"stdio client order", "server: {transport: stdio}\nlogging: {level: trace}\n" + minimalYAML + "    permissions: {tools: [nope]}\n",
+			[]string{
+				`clients[0].permissions.tools[0]: unknown tool "nope"`,
+				"server.stdio_client: must name a configured client",
+				"logging.level: must be one of debug, info, warn, error",
+			}},
+		{"tools known", minimalYAML + "    permissions: {tools: [list_notes, create_note, propose_note_update]}\n", nil},
+		{"tools unknown", minimalYAML + "    permissions: {tools: [read_note, delete_note, Bad-Tool]}\n",
+			[]string{
+				`clients[0].permissions.tools[1]: unknown tool "delete_note"`,
+				"clients[0].permissions.tools[2]: invalid format",
+			}},
+		{"duplicate token", minimalYAML + "  - name: second\n    token_env: OTHER_MCP_TOKEN\n  - name: third\n    token_env: AGENT_MCP_TOKEN\n",
+			[]string{"clients[2].token_env: duplicate token (same as clients[0])"}},
+		{"duplicate token file", minimalYAML + "  - name: second\n    token_file: " + tokenFile + "\n",
+			[]string{"clients[1].token_file: duplicate token (same as clients[0])"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -458,7 +519,7 @@ func TestExampleConfigComplete(t *testing.T) {
 	}
 	text := string(data)
 	keys := []string{
-		"listen", "transport", "instructions_file",
+		"listen", "transport", "instructions_file", "allowed_origins", "stdio_client",
 		"type", "endpoint", "region", "bucket", "prefix", "path_style", "tls_insecure_skip_verify",
 		"access_key_env", "access_key_file", "secret_key_env", "secret_key_file",
 		"request_timeout", "max_retries", "conditional_writes",
@@ -472,7 +533,7 @@ func TestExampleConfigComplete(t *testing.T) {
 			t.Errorf("config.example.yaml lacks key %s", k)
 		}
 	}
-	for _, k := range []string{"instructions_file", "access_key_file", "secret_key_file", "token_file"} {
+	for _, k := range []string{"instructions_file", "stdio_client", "access_key_file", "secret_key_file", "token_file"} {
 		if !strings.Contains(text, "# "+k+":") {
 			t.Errorf("%s should be commented out", k)
 		}

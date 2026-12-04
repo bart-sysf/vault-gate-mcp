@@ -83,7 +83,7 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 		log.Error("startup failed", "error", err)
 		return 1
 	}
-	a, err := app.New(cfg, log)
+	a, err := app.New(cfg, log, version)
 	if err != nil {
 		log.Error("startup failed", "error", err)
 		return 1

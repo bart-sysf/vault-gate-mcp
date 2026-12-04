@@ -27,9 +27,11 @@ type Config struct {
 
 // Server configures the listener and transport.
 type Server struct {
-	Listen           string `yaml:"listen"`
-	Transport        string `yaml:"transport"`
-	InstructionsFile string `yaml:"instructions_file"`
+	Listen           string   `yaml:"listen"`
+	Transport        string   `yaml:"transport"`
+	InstructionsFile string   `yaml:"instructions_file"`
+	AllowedOrigins   []string `yaml:"allowed_origins"`
+	StdioClient      string   `yaml:"stdio_client"`
 }
 
 // Storage configures the S3-compatible object storage.

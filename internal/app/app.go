@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,8 +13,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
-	"github.com/bart-sysf/vault-gate-mcp/internal/health"
 	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
@@ -39,6 +41,10 @@ type App struct {
 	handler         http.Handler
 	shutdownTimeout time.Duration
 	syncDone        chan struct{}
+	servers         map[string]*mcp.Server // by client name
+	tokens          []clientToken
+	stdin           io.ReadCloser // stdio streams set by SetStdio; nil means os.Stdin/os.Stdout
+	stdout          io.WriteCloser
 }
 
 // local holds the process lock and the local stores.
@@ -133,18 +139,19 @@ func ensureDir(dir string) error {
 	return nil
 }
 
-// New takes the lock, opens the local stores, builds the S3 client and
-// reconciles the index with the mirror.
-func New(cfg *config.Config, log *slog.Logger) (*App, error) {
-	return build(cfg, log, func() (storage.Storage, error) { return storage.NewS3(cfg.Storage) })
+// New takes the lock, opens the local stores, builds the S3 client,
+// reconciles the index with the mirror and builds one MCP server per client.
+// version is reported to MCP clients.
+func New(cfg *config.Config, log *slog.Logger, version string) (*App, error) {
+	return build(cfg, log, version, func() (storage.Storage, error) { return storage.NewS3(cfg.Storage) })
 }
 
 // NewWithStorage is New with an injected storage, for tests.
-func NewWithStorage(cfg *config.Config, log *slog.Logger, st storage.Storage) (*App, error) {
-	return build(cfg, log, func() (storage.Storage, error) { return st, nil })
+func NewWithStorage(cfg *config.Config, log *slog.Logger, version string, st storage.Storage) (*App, error) {
+	return build(cfg, log, version, func() (storage.Storage, error) { return st, nil })
 }
 
-func build(cfg *config.Config, log *slog.Logger, newStorage func() (storage.Storage, error)) (*App, error) {
+func build(cfg *config.Config, log *slog.Logger, version string, newStorage func() (storage.Storage, error)) (*App, error) {
 	ctx := context.Background()
 	lc, err := openLocal(ctx, cfg)
 	if err != nil {
@@ -173,8 +180,18 @@ func build(cfg *config.Config, log *slog.Logger, newStorage func() (storage.Stor
 		syncer:          s,
 		shutdownTimeout: ShutdownTimeout,
 	}
-	a.handler = health.Handler(a.ready)
+	if err := a.buildServers(version); err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	a.handler = a.buildHandler()
 	return a, nil
+}
+
+// SetStdio makes Serve run the stdio transport over r and w instead of
+// stdin and stdout. Call it before Serve.
+func (a *App) SetStdio(r io.ReadCloser, w io.WriteCloser) {
+	a.stdin, a.stdout = r, w
 }
 
 // ready reports readiness: true once an initial synchronization has
@@ -231,10 +248,25 @@ func (offline) Put(context.Context, string, []byte, storage.PutOptions) (string,
 }
 
 // Serve runs the sync loop and serves HTTP on ln until ctx is cancelled, then
-// shuts down gracefully. It returns only after the sync loop has stopped. If
+// shuts down gracefully. With transport stdio it also serves the stdio
+// client's MCP session, and the end of that session shuts down like a
+// cancelled ctx. It returns only after the sync loop has stopped. If
 // in-flight requests or the sync loop outlast the shutdown timeout it logs
 // "shutdown timed out" and returns ErrShutdownTimeout.
 func (a *App) Serve(ctx context.Context, ln net.Listener) error {
+	stdioDone := make(chan struct{})
+	if a.cfg.Server.Transport == "stdio" {
+		stdioCtx, stopStdio := context.WithCancel(ctx)
+		defer func() {
+			stopStdio()
+			<-stdioDone
+		}()
+		go func() {
+			defer close(stdioDone)
+			a.runStdio(stdioCtx)
+		}()
+	}
+
 	syncCtx, stopSync := context.WithCancel(ctx)
 	defer stopSync()
 	a.syncDone = make(chan struct{})
@@ -257,7 +289,9 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		<-a.syncDone
 		return fmt.Errorf("app: serve: %w", err)
 	case <-ctx.Done():
+	case <-stdioDone:
 	}
+	stopSync()
 
 	sctx, cancel := context.WithTimeout(context.Background(), a.shutdownTimeout)
 	defer cancel()

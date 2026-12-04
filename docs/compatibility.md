@@ -55,8 +55,26 @@ Covers Remotely Save ([source](https://github.com/remotely-save/remotely-save), 
 
 ## MCP clients
 
-- Any client that speaks MCP Streamable HTTP (served at `/mcp` from M3) or stdio is expected to work.
-- Hermes Agent is the first client to be tested, in M3.
+- Any client that speaks MCP Streamable HTTP (served at `/mcp`) or stdio is expected to work. The server runs Streamable HTTP in stateless mode, so it never sends requests to the client.
+
+### Hermes Agent
+
+The first client to be tested. A server-side client entry that lets it read the whole vault except private folders and templates, with the read tools only:
+
+```yaml
+clients:
+  - name: hermes
+    token_env: HERMES_MCP_TOKEN
+    permissions:
+      read:
+        - "**"
+      deny:
+        - "Private"
+        - "Templates"
+      tools: [list_notes, list_folders, read_note, read_notes, search_notes, get_vault_status]
+```
+
+Point the agent's MCP server entry at `http://<host>:8080/mcp` (Streamable HTTP) with the header `Authorization: Bearer <value of HERMES_MCP_TOKEN>`.
 
 ## Design consequences
 

@@ -1,5 +1,7 @@
 services:
   vault-gate-mcp:
+    # Builds from source. To run a release instead, set the image to
+    # ghcr.io/bart-sysf/vault-gate-mcp:<version> and remove the build line.
     image: vault-gate-mcp:local
     build: .
     restart: unless-stopped

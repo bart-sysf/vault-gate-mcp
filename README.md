@@ -2,7 +2,7 @@
 
 Vault Gate MCP is an MCP server that gives AI agents controlled access to an Obsidian vault stored as plain Markdown objects in S3-compatible object storage. It keeps a local mirror and search index of the vault, and lets each configured client read, search and (where allowed) write only the notes its permissions cover. It works with any S3-compatible backend and any MCP client.
 
-> **Status: early development.** The server mirrors the vault to local disk and keeps a full-text index of it, and serves health endpoints. MCP tools arrive in milestone M3; see the [roadmap](docs/roadmap.md).
+> **Status: early development.** The server mirrors the vault to local disk, keeps a full-text index of it, and serves read-only MCP tools to authenticated clients. Write tools arrive in later milestones; see the [roadmap](docs/roadmap.md).
 
 ## Quick start
 
@@ -25,7 +25,9 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 |---|---|---|---|
 | `server.listen` | string | `0.0.0.0:8080` | `host:port`, port 1–65535 |
 | `server.transport` | string | `streamable-http` | `streamable-http` or `stdio` |
-| `server.instructions_file` | string | empty | if set: absolute path to a readable file |
+| `server.instructions_file` | string | empty | if set: absolute path to a readable file of at most 65536 bytes, sent to MCP clients as server instructions |
+| `server.allowed_origins` | list of strings | empty | origins such as `https://app.example.com`: `http` or `https`, lowercase, no default port, path, query or fragment |
+| `server.stdio_client` | string | empty | with `transport: stdio`: required, names a configured client; must be empty with `streamable-http` |
 | `storage.type` | string | `s3` | must be `s3` |
 | `storage.endpoint` | string | — | required; `http` or `https` URL with a host, no user info or query |
 | `storage.region` | string | — | required |
@@ -51,12 +53,94 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `history.minimum_revisions` | int | `10` | 1–1000 |
 | `clients` | list | — | at least one; names unique |
 | `clients[].name` | string | — | `a-z`, `0-9`, `_` and `-`, starting with a letter or digit, at most 63 characters |
-| `clients[].token_env` / `token_file` | string | — | exactly one required; token at least 32 bytes |
+| `clients[].token_env` / `token_file` | string | — | exactly one required; token at least 32 bytes; no two clients may share a token |
 | `clients[].permissions.read` / `write` / `deny` | list of strings | empty | patterns as for `mirror.exclude` |
 | `clients[].permissions.write_mode` | string | `read_only` | `read_only`, `create_only`, `guarded` or `conditional` |
-| `clients[].permissions.tools` | list of strings | empty (all tools) | lowercase tool names |
+| `clients[].permissions.tools` | list of strings | empty (all tools) | known tool names (see [Tools](#tools)); names of tools from later milestones are accepted and have no effect yet |
 | `logging.level` | string | `info` | `debug`, `info`, `warn` or `error` |
 | `logging.format` | string | `json` | `json` or `text` |
+
+## Connecting an MCP client
+
+With `transport: streamable-http` (the default) the MCP endpoint is `http://<host>:8080/mcp` (Streamable HTTP). Every request needs the client's token in an `Authorization: Bearer <token>` header; the token alone decides which client, and so which permissions, apply. A missing or wrong token gets `401`. The server is stateless: it issues no `Mcp-Session-Id`, and `GET` and `DELETE` on `/mcp` return `405`. Request bodies are limited to 1 MiB.
+
+List the tools with `curl`:
+
+```sh
+curl -s http://127.0.0.1:8080/mcp \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Browser-based clients send an `Origin` header. A request whose `Origin` isn't exactly one of `server.allowed_origins` gets `403 forbidden origin`; requests without `Origin` are allowed. The server also refuses requests that arrive on a loopback address with a non-loopback `Host` header (DNS-rebinding protection). A reverse proxy on the same host that forwards to `127.0.0.1` while passing the public `Host` therefore gets `403`: forward to a non-loopback address instead, or rewrite `Host`. Published container ports are not affected.
+
+With `transport: stdio` the server speaks MCP on stdin and stdout for the client named in `server.stdio_client`, whose permissions apply. `/mcp` isn't served; the health endpoints still are, on `server.listen`. When stdin closes, the server shuts down and exits 0. stdout carries only MCP messages; logs go to stderr.
+
+## Permissions
+
+A client may read a note when its path matches at least one `permissions.read` pattern and no `permissions.deny` pattern (patterns as in [Glob patterns](#glob-patterns), so a folder pattern covers everything below it). An empty `read` list allows nothing. Paths excluded from the mirror can't be granted. Every listing, count and search result is filtered note by note before paging and limits, so a client never sees, or loses a result slot to, a note it can't read.
+
+With `read: ["**"]` and `deny: ["Private", "Templates/**"]`:
+
+| Path | Readable |
+|---|---|
+| `Inbox/a.md` | yes |
+| `Private/x.md`, `Private/sub/y.md` | no |
+| `Templates/t.md` | no |
+| `PrivateNotes.md`, `InboxBackup/b.md` | yes |
+
+With `read: ["Inbox/**"]`, `InboxBackup/b.md` is not readable.
+
+`permissions.tools` limits the tools a client sees: empty grants every tool, otherwise exactly the named ones. A tool that isn't granted is absent from `tools/list` and can't be called. `permissions.write` and `write_mode` have no effect yet, because no write tools exist.
+
+## Tools
+
+All tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
+
+| Tool | Inputs | Returns |
+|---|---|---|
+| `list_notes` | `folder` (default the whole vault), `recursive` (default `true`), `cursor`, `limit` (1–1000, default 100) | `notes` (`path`, `title`, `revision`, `size_bytes`, `last_modified`) in path order, `next_cursor` when more follow, `stale` |
+| `list_folders` | `parent` (default the root), `recursive` (default `false`) | `folders` (`path`, `note_count` of readable notes below it), at most 1000, `truncated` |
+| `read_note` | `path` | `path`, `title`, `content`, `revision` (`sha256:` of the content), `size_bytes`, `last_modified`, `stale` |
+| `read_notes` | `paths` (1–20 distinct) | `notes`: per path, in input order, a `note` or an `error` (`code`, `message`); at most 4 MiB of content in total, later notes get `CONTENT_TOO_LARGE`; `stale` |
+| `search_notes` | `query` (see [Search syntax](#search-syntax)), `folder`, `in` (`all` or `title`, default `all`), `limit` (1–50, default 10) | `results` (`path`, `title`, `snippet` with matches in `[`…`]`, `revision`) best match first, `stale` |
+| `get_vault_status` | none | `initial_sync_complete`, `last_success_at`, `storage_reachable`, `stale`, `accessible_notes` (notes this client can read) |
+
+Paths are vault-relative, such as `Projects/Plan.md`; folders have no trailing `/`. Every list in an output is an array, `[]` when empty.
+
+### Search syntax
+
+- Words separated by spaces; every word must match (AND). `NOT`, `OR` and `:` are ordinary text.
+- `"a phrase"` matches the words in that order.
+- `word*` matches words starting with `word`.
+- Matching ignores case and diacritics (`cafe` finds `Café`).
+- At most 256 bytes and 16 terms. Every term needs a letter or digit; quotes must surround a whole term; `*` only ends a word.
+
+| Query | Finds notes containing |
+|---|---|
+| `docker compose` | both words |
+| `"docker compose" backup` | the phrase and the word |
+| `compo*` | a word starting with `compo` |
+| `plan` with `in: title` | `plan` in the title |
+
+Anything else returns `INVALID_SEARCH_QUERY` with the reason.
+
+## Errors
+
+A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>: <message>`. Messages never contain the requested path, note content or server details.
+
+| Code | Meaning |
+|---|---|
+| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. |
+| `PERMISSION_DENIED` | The client may not read this path. Decided from the path alone, so it never reveals whether a note exists. |
+| `NOT_FOUND` | No such note (or it is excluded from the mirror). |
+| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, or an invalid `cursor`. |
+| `INVALID_SEARCH_QUERY` | The query breaks the [search syntax](#search-syntax). |
+| `INITIAL_SYNC_PENDING` | The vault hasn't been synchronized yet. |
+| `CONTENT_TOO_LARGE` | A `read_notes` item didn't fit in the response size limit; read it separately. |
+| `INTERNAL_ERROR` | An unexpected local error; details are in the server log. |
 
 ## Exclusions
 
@@ -137,6 +221,16 @@ A missing or empty index is also rebuilt automatically at startup. Notes indexed
 ## Development
 
 Requires Go 1.27.4. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image.
+
+## Releases
+
+Every merge of a pull request into `main` that contains a `breaking:`, `feat:`, `fix:` or `chore:` commit is released with semantic-release: `breaking:` bumps the major version, `feat:` the minor version, `fix:` and `chore:` the patch version. A release tags `v<version>`, updates `CHANGELOG.md` and `VERSION`, creates a GitHub release, and publishes the image that CI built and tested for that commit as `ghcr.io/bart-sysf/vault-gate-mcp:<version>`. Version tags are never overwritten. `vault-gate-mcp --version` prints the release version.
+
+```sh
+docker pull ghcr.io/bart-sysf/vault-gate-mcp:<version>
+```
+
+The release rules live in `.releaserc.json` and `internal/release` (run in CI through `cmd/release-gate`).
 
 ## Further reading
 

@@ -11,7 +11,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 | M0 | Compatibility research | Known storage and sync-plugin constraints, recorded before code depends on them | Done (in M1) |
 | M1 | Skeleton | Configured container starts and reports healthy | Done |
 | M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Done |
-| M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Planned |
+| M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Done |
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Planned |
 | M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Planned |
 | M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Planned |
@@ -41,7 +41,7 @@ The research was done while planning M1 and delivered with it. Its findings (sto
 
 ### M3 — Read-only MCP server
 
-- Bearer-token authentication per configured client, with constant-time comparison and sessions bound to the client.
+- Bearer-token authentication per configured client, with constant-time comparison; every request is bound to its client by its token (stateless Streamable HTTP).
 - Permission engine: read, write and deny globs with documented segment-aware semantics and deny precedence, applied before pagination and to every indirect result.
 - Streamable HTTP at `/mcp` with Origin validation, plus optional stdio.
 - Read tools: `list_notes`, `list_folders`, `read_note`, `read_notes`, `search_notes`, `get_vault_status`, with stable error codes and correct tool annotations.
