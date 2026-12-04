@@ -10,7 +10,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 |---|---|---|---|
 | M0 | Compatibility research | Known storage and sync-plugin constraints, recorded before code depends on them | Done (in M1) |
 | M1 | Skeleton | Configured container starts and reports healthy | Done |
-| M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Planned |
+| M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Done |
 | M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Planned |
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Planned |
 | M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Planned |

@@ -52,14 +52,22 @@ mirror:
   download_concurrency: 4
   # Notes larger than this are skipped (1 to 67108864 bytes).
   max_note_size_bytes: 2097152
-  # Abort a synchronization that would delete more than this percentage of
-  # the mirrored notes (1 to 100).
+  # Skip remote deletions in a poll that would delete more than this
+  # percentage of the mirrored notes (1 to 100).
   deletion_guard_percentage: 20
+  # The guard trips only above this many deletions in one poll (0 to 1000000),
+  # so small vaults can still delete a note. An empty listing always trips it.
+  deletion_guard_min_notes: 10
   # Extra paths to ignore, in addition to the built-in exclusions
-  # (hidden paths and non-Markdown objects). Patterns are vault-relative.
+  # (hidden paths and non-Markdown objects). Patterns are vault-relative
+  # globs: "*", "?" and "[...]" stay within one path segment, and "**" as a
+  # whole segment matches any number of folders. A pattern that matches a
+  # folder covers everything below it, so "Templates" excludes
+  # "Templates/Daily.md".
   exclude: []
   # exclude:
-  #   - "Templates/**"
+  #   - "Templates"
+  #   - "**/*.excalidraw.md"
 
 index:
   # SQLite search index (absolute path ending in .db).

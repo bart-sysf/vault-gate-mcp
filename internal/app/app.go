@@ -3,7 +3,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +14,12 @@ import (
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
 	"github.com/bart-sysf/vault-gate-mcp/internal/health"
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
+	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
+	"github.com/bart-sysf/vault-gate-mcp/internal/mirror"
+	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
+	"github.com/bart-sysf/vault-gate-mcp/internal/syncer"
 )
 
 // ShutdownTimeout bounds how long in-flight requests may run after a stop
@@ -30,9 +34,75 @@ var ErrShutdownTimeout = errors.New("shutdown timed out")
 type App struct {
 	cfg             *config.Config
 	log             *slog.Logger
-	db              *sql.DB
+	local           *local
+	syncer          *syncer.Syncer
 	handler         http.Handler
 	shutdownTimeout time.Duration
+	syncDone        chan struct{}
+}
+
+// local holds the process lock and the local stores.
+type local struct {
+	lock *lock.Lock
+	idx  *index.Index
+	mir  *mirror.Mirror
+	hist *history.History
+}
+
+// LockPath is the lock file that keeps a second process away from the index
+// and mirror.
+func LockPath(cfg *config.Config) string { return cfg.Index.Database + ".lock" }
+
+// openLocal takes the lock, then opens the index, mirror and history. On
+// error everything opened so far is closed again.
+func openLocal(ctx context.Context, cfg *config.Config) (*local, error) {
+	l, err := lock.Acquire(LockPath(cfg))
+	if err != nil {
+		return nil, err
+	}
+	lc := &local{lock: l}
+	if lc.idx, err = index.Open(ctx, cfg.Index.Database); err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	if lc.mir, err = mirror.Open(cfg.Mirror.Directory); err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	if lc.hist, err = history.Open(cfg.History.Directory); err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	return lc, nil
+}
+
+// close closes the stores, then releases the lock.
+func (lc *local) close() error {
+	var errs []error
+	if lc.idx != nil {
+		errs = append(errs, lc.idx.Close())
+	}
+	if lc.mir != nil {
+		errs = append(errs, lc.mir.Close())
+	}
+	if lc.hist != nil {
+		errs = append(errs, lc.hist.Close())
+	}
+	errs = append(errs, lc.lock.Release())
+	return errors.Join(errs...)
+}
+
+func syncerConfig(cfg *config.Config) syncer.Config {
+	m := cfg.Mirror
+	return syncer.Config{
+		Prefix:              cfg.Storage.Prefix,
+		Exclude:             m.Exclude,
+		MaxNoteSize:         int64(m.MaxNoteSizeBytes),
+		DownloadConcurrency: m.DownloadConcurrency,
+		GuardPercentage:     m.DeletionGuardPercentage,
+		GuardMinNotes:       m.DeletionGuardMinNotes,
+		PollInterval:        m.PollIntervalDuration,
+	}
 }
 
 // EnsureDirs creates the mirror and history directories and the parent of the
@@ -63,30 +133,116 @@ func ensureDir(dir string) error {
 	return nil
 }
 
-// New opens the index and builds the HTTP handler.
+// New takes the lock, opens the local stores, builds the S3 client and
+// reconciles the index with the mirror.
 func New(cfg *config.Config, log *slog.Logger) (*App, error) {
-	db, err := index.Open(context.Background(), cfg.Index.Database)
+	return build(cfg, log, func() (storage.Storage, error) { return storage.NewS3(cfg.Storage) })
+}
+
+// NewWithStorage is New with an injected storage, for tests.
+func NewWithStorage(cfg *config.Config, log *slog.Logger, st storage.Storage) (*App, error) {
+	return build(cfg, log, func() (storage.Storage, error) { return st, nil })
+}
+
+func build(cfg *config.Config, log *slog.Logger, newStorage func() (storage.Storage, error)) (*App, error) {
+	ctx := context.Background()
+	lc, err := openLocal(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &App{
+	st, err := newStorage()
+	if err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	s, err := syncer.New(ctx, syncerConfig(cfg), syncer.Deps{
+		Storage: st, Mirror: lc.mir, History: lc.hist, Index: lc.idx, Log: log, Now: time.Now,
+	})
+	if err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	if _, err := s.Reconcile(ctx); err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	a := &App{
 		cfg:             cfg,
 		log:             log,
-		db:              db,
-		handler:         health.Handler(ready),
+		local:           lc,
+		syncer:          s,
 		shutdownTimeout: ShutdownTimeout,
-	}, nil
+	}
+	a.handler = health.Handler(a.ready)
+	return a, nil
 }
 
-// ready reports readiness. Nothing becomes ready until synchronization
-// arrives in a later milestone.
-func ready() (bool, string) { return false, "initial_sync_pending" }
+// ready reports readiness: true once an initial synchronization has
+// completed, now or in an earlier run.
+func (a *App) ready() (bool, string) {
+	if a.syncer.Ready() {
+		return true, ""
+	}
+	return false, "initial_sync_pending"
+}
 
-// Serve serves HTTP on ln until ctx is cancelled, then shuts down gracefully.
-// If in-flight requests outlast the shutdown timeout it logs
-// "shutdown timed out", closes the server forcibly and returns
-// ErrShutdownTimeout.
+// RebuildIndex empties the index and rebuilds it from the mirror without
+// contacting storage. It returns the number of indexed notes.
+func RebuildIndex(ctx context.Context, cfg *config.Config, log *slog.Logger) (int, error) {
+	lc, err := openLocal(ctx, cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer lc.close()
+	if err := lc.idx.Reset(ctx); err != nil {
+		return 0, err
+	}
+	s, err := syncer.New(ctx, syncerConfig(cfg), syncer.Deps{
+		Storage: offline{}, Mirror: lc.mir, History: lc.hist, Index: lc.idx, Log: log, Now: time.Now,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := s.Reconcile(ctx); err != nil {
+		return 0, err
+	}
+	notes, err := lc.idx.Notes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	log.Info("index rebuilt", "notes", len(notes))
+	return len(notes), nil
+}
+
+// offline is a Storage that refuses every call; the rebuild never needs one.
+type offline struct{}
+
+var errOffline = errors.New("app: storage is not used offline")
+
+func (offline) List(context.Context, string, func(storage.Object) error) error { return errOffline }
+func (offline) Get(context.Context, string, int64) ([]byte, storage.ObjectInfo, error) {
+	return nil, storage.ObjectInfo{}, errOffline
+}
+func (offline) Head(context.Context, string) (storage.ObjectInfo, error) {
+	return storage.ObjectInfo{}, errOffline
+}
+func (offline) Put(context.Context, string, []byte, storage.PutOptions) (string, error) {
+	return "", errOffline
+}
+
+// Serve runs the sync loop and serves HTTP on ln until ctx is cancelled, then
+// shuts down gracefully. It returns only after the sync loop has stopped. If
+// in-flight requests or the sync loop outlast the shutdown timeout it logs
+// "shutdown timed out" and returns ErrShutdownTimeout.
 func (a *App) Serve(ctx context.Context, ln net.Listener) error {
+	syncCtx, stopSync := context.WithCancel(ctx)
+	defer stopSync()
+	a.syncDone = make(chan struct{})
+	go func() {
+		defer close(a.syncDone)
+		a.syncer.Run(syncCtx)
+	}()
+
 	srv := &http.Server{
 		Handler:           a.handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -97,6 +253,8 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 
 	select {
 	case err := <-errc:
+		stopSync()
+		<-a.syncDone
 		return fmt.Errorf("app: serve: %w", err)
 	case <-ctx.Done():
 	}
@@ -107,13 +265,24 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		a.log.Error("shutdown timed out", "error", err)
 		_ = srv.Close()
 		<-errc
+		<-a.syncDone
 		return ErrShutdownTimeout
 	}
 	<-errc
+	select {
+	case <-a.syncDone:
+	case <-sctx.Done():
+		a.log.Error("shutdown timed out", "error", "sync loop still running")
+		<-a.syncDone
+		return ErrShutdownTimeout
+	}
 	return nil
 }
 
-// Close releases the database.
+// Close closes the index, mirror and history, then releases the lock.
 func (a *App) Close() error {
-	return a.db.Close()
+	if a.syncDone != nil {
+		<-a.syncDone
+	}
+	return a.local.close()
 }

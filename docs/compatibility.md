@@ -8,7 +8,7 @@ Sources were read on 2026-12-04. Each fact names its source and the version it a
 
 - The server needs only four S3 operations: `ListObjectsV2`, `GetObject`, `HeadObject` and `PutObject`.
 - Conditional writes are optional. Where a backend supports them, `PutObject` with `If-None-Match: *` creates an object only when the key is absent (otherwise `412 Precondition Failed`), and `If-Match: <etag>` overwrites only a matching version. A `409 ConditionalRequestConflict` means the request should be retried. Sources: `PutObjectInput.IfNoneMatch` in aws-sdk-go-v2 `service/s3/api_op_PutObject.go` (`service/s3` v1.117.1), and the [AWS S3 conditional requests guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-requests.html).
-- Request checksums: aws-sdk-go-v2 calculates request checksums by default (`RequestChecksumCalculationWhenSupported`), and for `PutObject` it can send `aws-chunked` trailing checksums. `RequestChecksumCalculationWhenRequired` turns that off unless an operation requires it, which some S3-compatible servers need. Source: aws-sdk-go-v2 `aws/checksum.go`. The default the server uses is decided in M2 after integration testing.
+- Request checksums: aws-sdk-go-v2 calculates request checksums by default (`RequestChecksumCalculationWhenSupported`), and for `PutObject` it can send `aws-chunked` trailing checksums. `RequestChecksumCalculationWhenRequired` turns that off unless an operation requires it, which some S3-compatible servers need. Source: aws-sdk-go-v2 `aws/checksum.go`. The server uses `WhenRequired` for request checksum calculation and response validation.
 - The server never relies on ETag format or on `LastModified` precision beyond seconds (see [Design consequences](#design-consequences)).
 
 ## Backend notes
@@ -22,7 +22,11 @@ Version: v2.6.0 (latest stable, tagged 2026-11-24; v3.0.0-beta1 is a pre-release
 - `ListObjectsV2`, `GetObject`, `HeadObject` and `PutObject` are implemented. v2.6.0 fixed listing when `start-after` sorts before the prefix.
 - Checksum handling exists and has had fixes throughout v2.x (v2.1.0 to v2.6.0). Content-MD5 mismatches return `BadDigest` since v2.5.0.
 - Metadata performance degrades with very large object counts (millions), which is not a concern for a vault.
-- Not documented; see [Open questions](#open-questions).
+- Integration-tested with v2.6.0 (single node, CI job `integration`, 2026-12-04):
+  - `x-amz-meta-*` user metadata round-trips unchanged through `GetObject` and `HeadObject` (`mtime: "1764842400.123"`).
+  - The ETag of a single-part `PutObject` is the quoted hex MD5 of the body.
+  - A `PutObject` with the SDK's default `WhenSupported` checksums (`aws-chunked` trailing checksums) is accepted. The server still uses `WhenRequired`.
+  - `If-None-Match: *` is ignored: a `PutObject` carrying it on an existing key overwrites the object. This matches the missing conditional-write support above; never rely on it for create-only writes.
 
 ### AWS S3
 
@@ -62,12 +66,3 @@ Covers Remotely Save ([source](https://github.com/remotely-save/remotely-save), 
 4. Built-in exclusions: any path segment starting with `.` (covering `.obsidian/`, `.trash/`, `.git/` and the server's own `.vault-gate-mcp/`), non-`.md` objects, zero-byte keys ending in `/`, and the two `_remotely-save-metadata-on-remote.*` files. Users add more with `mirror.exclude`. Segments starting with `_` are not excluded by default.
 5. Objects created by the server carry no sync-plugin metadata; the plugins fall back to `LastModified`. Updates (M5) preserve existing `x-amz-meta-*` values. Whether to refresh `mtime` on update is decided in M5.
 6. Sync-plugin encryption is unsupported and documented as such.
-
-## Open questions
-
-To verify against Garage in the M2 integration tests:
-
-- Whether `x-amz-meta-*` user metadata round-trips unchanged.
-- How ETags are computed.
-- Whether `aws-chunked` trailing checksums are accepted.
-- Whether a `PutObject` carrying `If-None-Match` is ignored or rejected.

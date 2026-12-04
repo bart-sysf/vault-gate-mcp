@@ -63,6 +63,7 @@ type Mirror struct {
 	DownloadConcurrency     int      `yaml:"download_concurrency"`
 	MaxNoteSizeBytes        int      `yaml:"max_note_size_bytes"`
 	DeletionGuardPercentage int      `yaml:"deletion_guard_percentage"`
+	DeletionGuardMinNotes   int      `yaml:"deletion_guard_min_notes"`
 	Exclude                 []string `yaml:"exclude"`
 
 	// PollIntervalDuration is PollInterval parsed during validation.
@@ -151,6 +152,7 @@ func Defaults() *Config {
 			DownloadConcurrency:     4,
 			MaxNoteSizeBytes:        2097152,
 			DeletionGuardPercentage: 20,
+			DeletionGuardMinNotes:   10,
 		},
 		Index: Index{Database: "/data/index.db"},
 		History: History{
