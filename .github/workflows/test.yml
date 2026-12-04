@@ -1,4 +1,4 @@
-name: Test
+name: Build and release
 
 on:
   pull_request:
@@ -137,12 +137,25 @@ jobs:
     name: Build image
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Work out the release version
+        id: version
+        run: echo "version=$(go run ./cmd/release-gate next-version)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
@@ -152,5 +165,241 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           platforms: linux/amd64
-          tags: vault-gate-mcp:ci
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: vault-gate-mcp:verified
+
+      - name: Smoke image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          got=$(docker run --rm --read-only vault-gate-mcp:verified --version)
+          test "$got" = "$VERSION" || { echo "image reports $got, want $VERSION" >&2; exit 1; }
+
+      - name: Save verified image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save vault-gate-mcp:verified -o /tmp/vault-gate-mcp-image.tar
+
+      - name: Upload verified image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: verified-image
+          path: /tmp/vault-gate-mcp-image.tar
+          if-no-files-found: error
+
+  authorize:
+    # Only the merge of an approved pull request into main may release.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]'
+    name: Authorize release
+    needs: [test, integration, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify merged PR and release retry eligibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          EXPECTED_REPOSITORY: bart-sysf/vault-gate-mcp
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          go build -o "$RUNNER_TEMP/release-gate" ./cmd/release-gate
+          PRS_JSON=$(gh api "repos/$REPOSITORY/commits/$EVENT_SHA/pulls")
+          CURRENT_MAIN=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          PRIOR_RELEASE_JSON=$("$RUNNER_TEMP/release-gate" prior-release "$EVENT_SHA")
+          export PRS_JSON CURRENT_MAIN PRIOR_RELEASE_JSON
+          "$RUNNER_TEMP/release-gate" authorize
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]'
+    name: Release
+    needs: [image, authorize]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    permissions:
+      contents: write
+      packages: write
+    concurrency:
+      group: vault-gate-mcp-release-main
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download verified image
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: verified-image
+          path: /tmp
+
+      - name: Find release already created for this approved SHA
+        id: prior
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_SHA: ${{ github.sha }}
+        run: |
+          go build -o "$RUNNER_TEMP/release-gate" ./cmd/release-gate
+          prior=$("$RUNNER_TEMP/release-gate" prior-release "$APPROVED_SHA")
+          echo "prior_release=$prior" >> "$GITHUB_OUTPUT"
+          if [[ "$prior" == null ]]; then echo "exists=false" >> "$GITHUB_OUTPUT"; else echo "exists=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Require current main before a new release
+        if: steps.prior.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          remote=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$remote" = "$GITHUB_SHA" || { echo "Refusing stale release: main is $remote, verified image is $GITHUB_SHA" >&2; exit 1; }
+
+      - name: Run semantic release
+        id: semantic
+        if: steps.prior.outputs.exists == 'false'
+        uses: cycjimmy/semantic-release-action@v8.1.4
+        with:
+          semantic_version: 25.0.2
+          extra_plugins: |
+            @semantic-release/changelog@6.0.3
+            @semantic-release/commit-analyzer@13.0.1
+            @semantic-release/exec@7.1.0
+            @semantic-release/git@10.0.1
+            @semantic-release/github@12.0.2
+            @semantic-release/release-notes-generator@14.1.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve release or authorized missing-image retry
+        id: version
+        env:
+          RELEASED: ${{ steps.semantic.outputs.new_release_published }}
+          RELEASE_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          PRIOR_RELEASE_JSON: ${{ steps.prior.outputs.prior_release }}
+        run: |
+          resolved=$("$RUNNER_TEMP/release-gate" release-version)
+          if [[ -n "$resolved" ]]; then echo "version=$resolved" >> "$GITHUB_OUTPUT"; else echo "No release belongs to this commit; skipping image publication."; fi
+
+      - name: Require the verified image to carry the release version
+        if: steps.version.outputs.version != ''
+        env:
+          VERIFIED: ${{ needs.image.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test "$VERSION" = "$VERIFIED" || { echo "Verified image carries $VERIFIED but the release is $VERSION; not publishing." >&2; exit 1; }
+
+      - name: Load verified image
+        if: steps.version.outputs.version != ''
+        run: docker load -i /tmp/vault-gate-mcp-image.tar
+
+      - name: Log in to GHCR
+        if: steps.version.outputs.version != ''
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image only when the version tag is missing
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          image="ghcr.io/bart-sysf/vault-gate-mcp:$VERSION"
+          MANIFEST_OUTPUT=$(docker manifest inspect "$image" 2>&1) && MANIFEST_FOUND=true || MANIFEST_FOUND=false
+          export MANIFEST_OUTPUT MANIFEST_FOUND
+          action=$("$RUNNER_TEMP/release-gate" image-action)
+          if [[ "$action" == publish ]]; then
+            docker tag vault-gate-mcp:verified "$image"
+            docker push "$image"
+          else
+            echo "$image already exists; preserving the immutable tag."
+          fi
+
+  scan:
+    if: needs.release.outputs.version != ''
+    name: Scan released image
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: read
+      issues: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan released image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ghcr.io/bart-sysf/vault-gate-mcp:${{ needs.release.outputs.version }}
+          format: json
+          output: trivy-results.json
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Record scan summary
+        uses: actions/github-script@v9.0.0
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('trivy-results.json', 'utf8'));
+            const vulns = (report.Results || []).flatMap(r => r.Vulnerabilities || []);
+            await core.summary.addHeading('Trivy scan: vault-gate-mcp', 3)
+              .addRaw(`Image: ghcr.io/bart-sysf/vault-gate-mcp:${process.env.VERSION}`).addBreak()
+              .addRaw(`HIGH: ${vulns.filter(v => v.Severity === 'HIGH').length}; CRITICAL: ${vulns.filter(v => v.Severity === 'CRITICAL').length}`).write();
+
+      - name: Create or update Trivy findings issue
+        uses: actions/github-script@v9.0.0
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('trivy-results.json', 'utf8'));
+            const vulns = (report.Results || []).flatMap(r => r.Vulnerabilities || []);
+            if (!vulns.length) { core.info('No Trivy findings detected.'); return; }
+            const label = 'trivy-findings';
+            try { await github.rest.issues.getLabel({ ...context.repo, name: label }); }
+            catch { await github.rest.issues.createLabel({ ...context.repo, name: label, color: 'd73a4a', description: 'Automated Trivy vulnerability findings' }); }
+            const title = 'security: trivy findings for vault-gate-mcp';
+            const body = `Trivy found ${vulns.length} HIGH/CRITICAL vulnerabilities in ghcr.io/bart-sysf/vault-gate-mcp:${process.env.VERSION}.\n\nWorkflow: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const { data } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: label, per_page: 100 });
+            const existing = data.find(issue => issue.title === title);
+            if (existing) await github.rest.issues.update({ ...context.repo, issue_number: existing.number, body });
+            else await github.rest.issues.create({ ...context.repo, title, body, labels: [label], assignees: ['bart-sysf'] });

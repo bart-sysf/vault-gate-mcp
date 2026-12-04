@@ -222,6 +222,16 @@ A missing or empty index is also rebuilt automatically at startup. Notes indexed
 
 Requires Go 1.27.4. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image.
 
+## Releases
+
+Every merge of a pull request into `main` that contains a `breaking:`, `feat:`, `fix:` or `chore:` commit is released with semantic-release: `breaking:` bumps the major version, `feat:` the minor version, `fix:` and `chore:` the patch version. A release tags `v<version>`, updates `CHANGELOG.md` and `VERSION`, creates a GitHub release, and publishes the image that CI built and tested for that commit as `ghcr.io/bart-sysf/vault-gate-mcp:<version>`. Version tags are never overwritten. `vault-gate-mcp --version` prints the release version.
+
+```sh
+docker pull ghcr.io/bart-sysf/vault-gate-mcp:<version>
+```
+
+The release rules live in `.releaserc.json` and `internal/release` (run in CI through `cmd/release-gate`).
+
 ## Further reading
 
 - [Compatibility notes](docs/compatibility.md): storage requirements and known backend, sync-plugin and client behavior.
