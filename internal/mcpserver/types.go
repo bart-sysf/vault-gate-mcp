@@ -1,0 +1,124 @@
+package mcpserver
+
+// Tool inputs and outputs. The JSON names are the wire contract.
+
+// ListNotesIn is the input of list_notes.
+type ListNotesIn struct {
+	Folder    string `json:"folder,omitempty" jsonschema:"vault folder to list, empty for the whole vault"`
+	Recursive *bool  `json:"recursive,omitempty" jsonschema:"include subfolders (default true)"`
+	Cursor    string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"maximum notes to return, 1-1000 (default 100)"`
+}
+
+// NoteSummary is one note in a listing.
+type NoteSummary struct {
+	Path         string `json:"path"`
+	Title        string `json:"title"`
+	Revision     string `json:"revision"`
+	SizeBytes    int64  `json:"size_bytes"`
+	LastModified string `json:"last_modified,omitempty"`
+}
+
+// ListNotesOut is the output of list_notes.
+type ListNotesOut struct {
+	Notes      []NoteSummary `json:"notes"`
+	NextCursor string        `json:"next_cursor,omitempty"`
+	Stale      bool          `json:"stale"`
+}
+
+// ListFoldersIn is the input of list_folders.
+type ListFoldersIn struct {
+	Parent    string `json:"parent,omitempty" jsonschema:"folder whose subfolders to list, empty for the vault root"`
+	Recursive bool   `json:"recursive,omitempty" jsonschema:"include all descendants, not only direct children (default false)"`
+}
+
+// Folder is one folder in a listing.
+type Folder struct {
+	Path      string `json:"path"`
+	NoteCount int    `json:"note_count"`
+}
+
+// ListFoldersOut is the output of list_folders.
+type ListFoldersOut struct {
+	Folders   []Folder `json:"folders"`
+	Truncated bool     `json:"truncated"`
+}
+
+// ReadNoteIn is the input of read_note.
+type ReadNoteIn struct {
+	Path string `json:"path" jsonschema:"vault-relative note path, for example Projects/Plan.md"`
+}
+
+// Note is a note with its content.
+type Note struct {
+	Path         string `json:"path"`
+	Title        string `json:"title"`
+	Content      string `json:"content"`
+	Revision     string `json:"revision"`
+	SizeBytes    int64  `json:"size_bytes"`
+	LastModified string `json:"last_modified,omitempty"`
+}
+
+// ReadNoteOut is the output of read_note.
+type ReadNoteOut struct {
+	Note
+	Stale bool `json:"stale"`
+}
+
+// ReadNotesIn is the input of read_notes.
+type ReadNotesIn struct {
+	Paths []string `json:"paths" jsonschema:"1 to 20 distinct vault-relative note paths"`
+}
+
+// ItemError is the error of one read_notes item.
+type ItemError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// ReadNotesItem is the result for one requested path: a note or an error.
+type ReadNotesItem struct {
+	Path  string     `json:"path"`
+	Note  *Note      `json:"note,omitempty"`
+	Error *ItemError `json:"error,omitempty"`
+}
+
+// ReadNotesOut is the output of read_notes.
+type ReadNotesOut struct {
+	Notes []ReadNotesItem `json:"notes"`
+	Stale bool            `json:"stale"`
+}
+
+// SearchIn is the input of search_notes.
+type SearchIn struct {
+	Query  string `json:"query" jsonschema:"words (all required), \"quoted phrases\" and prefix* terms"`
+	Folder string `json:"folder,omitempty" jsonschema:"only search below this folder"`
+	In     string `json:"in,omitempty" jsonschema:"all or title"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"maximum results, 1-50 (default 10)"`
+}
+
+// SearchResult is one search hit.
+type SearchResult struct {
+	Path     string `json:"path"`
+	Title    string `json:"title"`
+	Snippet  string `json:"snippet"`
+	Revision string `json:"revision"`
+}
+
+// SearchOut is the output of search_notes.
+type SearchOut struct {
+	Results []SearchResult `json:"results"`
+	Stale   bool           `json:"stale"`
+}
+
+// StatusIn is the input of get_vault_status.
+type StatusIn struct{}
+
+// StatusOut is the output of get_vault_status.
+type StatusOut struct {
+	InitialSyncComplete bool   `json:"initial_sync_complete"`
+	LastSuccessAt       string `json:"last_success_at,omitempty"`
+	StorageReachable    bool   `json:"storage_reachable"`
+	Stale               bool   `json:"stale"`
+	AccessibleNotes     int    `json:"accessible_notes"`
+}
