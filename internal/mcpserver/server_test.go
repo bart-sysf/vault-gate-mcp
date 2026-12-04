@@ -432,6 +432,10 @@ func TestSearchNotes(t *testing.T) {
 	// The denied note ranks first for "lives"; it must not take the only slot.
 	e.put("Private/lives.md", "lives lives lives lives\n")
 	e.put("Inbox/lives.md", "it lives somewhere in a long sentence about many other things\n")
+	var first string
+	if err := e.idx.SearchEach(context.Background(), `"lives"`, "", func(h index.Hit) bool { first = h.Path; return false }); err != nil || first != "Private/lives.md" {
+		t.Fatalf("unfiltered best match = %q, %v; the test needs the denied note first", first, err)
+	}
 	out, _ = decode[SearchOut](t, cs, "search_notes", map[string]any{"query": "lives", "limit": 1})
 	if len(out.Results) != 1 || out.Results[0].Path != "Inbox/lives.md" {
 		t.Errorf("limit 1: %+v", out.Results)
@@ -516,7 +520,7 @@ func TestToolsAndAnnotations(t *testing.T) {
 		t.Errorf("tools = %q", names)
 	}
 
-	only := policy.New(config.Client{Name: "x", Permissions: config.Permissions{Read: []string{"**"}, Tools: []string{"read_note", "create_note"}}})
+	only := policy.New(config.Client{Name: "x", Permissions: config.Permissions{Read: []string{"**"}, Tools: []string{"read_note", "get_backlinks"}}})
 	cs := e.session(only)
 	res, err = cs.ListTools(context.Background(), nil)
 	if err != nil || len(res.Tools) != 1 || res.Tools[0].Name != "read_note" {
@@ -526,7 +530,7 @@ func TestToolsAndAnnotations(t *testing.T) {
 		t.Error("calling an ungranted tool succeeded")
 	}
 
-	none := policy.New(config.Client{Name: "y", Permissions: config.Permissions{Tools: []string{"create_note"}}})
+	none := policy.New(config.Client{Name: "y", Permissions: config.Permissions{Tools: []string{"get_backlinks"}}})
 	res, err = e.session(none).ListTools(context.Background(), nil)
 	if err != nil || len(res.Tools) != 0 {
 		t.Errorf("no granted tools: %+v, %v", res, err)
