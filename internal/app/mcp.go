@@ -71,8 +71,8 @@ func (a *App) buildHandler() http.Handler {
 			MaxRequestBodyBytes: maxRequestBodyBytes,
 			Logger:              a.log,
 		})
-		bearer := auth.RequireBearerToken(a.verifyToken, &auth.RequireBearerTokenOptions{})
-		mux.Handle("/mcp", originCheck(a.cfg.Server.AllowedOrigins, challenge(bearer(mcpHandler))))
+		mux.Handle("/mcp", originCheck(a.cfg.Server.AllowedOrigins,
+			readBodyWithin(bodyReadTimeout, maxRequestBodyBytes+1, a.bearerChain(mcpHandler))))
 	}
 	return mux
 }

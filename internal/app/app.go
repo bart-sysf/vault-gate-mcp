@@ -362,13 +362,23 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	return nil
 }
 
-// newHTTPServer builds the HTTP server.
+const (
+	idleTimeout    = 120 * time.Second
+	maxHeaderBytes = 1 << 16
+)
+
+// newHTTPServer builds the HTTP server. There is no ReadTimeout or
+// WriteTimeout: net/http cancels the request context when ReadTimeout passes,
+// and write tools can wait on several storage requests. readBodyWithin bounds
+// the body read of /mcp instead.
 func newHTTPServer(h http.Handler, log *slog.Logger) *http.Server {
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
-	} // TODO: stub
+	}
 }
 
 // Close closes the index, mirror and history, then releases the lock.
