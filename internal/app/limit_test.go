@@ -77,7 +77,7 @@ func TestLimitPerClient(t *testing.T) {
 	hold("a")
 	var rec *httptest.ResponseRecorder
 	within(t, func() { rec = do("a") })
-	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" ||
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" || rec.Header().Get("Connection") != "close" ||
 		rec.Body.String() != "too many concurrent requests\n" {
 		t.Errorf("third request for a = %d %q Retry-After %q", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 	}

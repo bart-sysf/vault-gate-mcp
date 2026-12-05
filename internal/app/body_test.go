@@ -98,3 +98,29 @@ func TestHTTPServerLimits(t *testing.T) {
 			srv.ReadHeaderTimeout, srv.IdleTimeout, srv.MaxHeaderBytes, srv.ReadTimeout, srv.WriteTimeout)
 	}
 }
+
+// TestUnauthenticatedBodyNotRead checks that /mcp rejects a request without a
+// token from its headers alone, without waiting for or buffering its body.
+func TestUnauthenticatedBodyNotRead(t *testing.T) {
+	a, _ := syncedApp(t, mcpConfig(t, ""))
+	srv := httptest.NewServer(a.handler)
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response within 2s: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", resp.StatusCode)
+	}
+}

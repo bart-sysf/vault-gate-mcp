@@ -31,7 +31,7 @@ This document describes what Vault Gate MCP protects, from whom, and how. Report
 | Secrets never logged (`config.Secret`), and logs carry no note content | `internal/config`, `internal/mcpserver` | `TestSecretsNeverFormatted`, `TestLogs`, `TestLogsWriteTools`, `TestMetadataErrorsNoLeak` |
 | YAML and parser size limits for frontmatter and Markdown | `internal/markdown` | `TestParseLimits` |
 | Search query validation (length, term count, syntax) | `internal/mcpserver/query.go` | `TestBuildQuery` |
-| Request, header and concurrency limits | `internal/app` (`newHTTPServer`, `readBodyWithin`, `limitPerClient`) | `TestHTTPServerLimits`, `TestReadBodyWithinStalledBody`, `TestReadBodyWithinLongHandler`, `TestLimitPerClient`, `TestLimitSkipsUnauthenticated` |
+| Request, header and concurrency limits | `internal/app` (`newHTTPServer`, `readBodyWithin`, `limitPerClient`) | `TestHTTPServerLimits`, `TestUnauthenticatedBodyNotRead`, `TestReadBodyWithinStalledBody`, `TestReadBodyWithinLongHandler`, `TestLimitPerClient`, `TestLimitSkipsUnauthenticated` |
 | Non-root, read-only container with `cap_drop: ALL`, `no-new-privileges` and memory and pids limits | `Dockerfile`, `compose.yaml` | `TestComposeFile` |
 | Releases only from merged pull requests, publishing the image CI verified | `internal/release`, `cmd/release-gate`, `.github/workflows/test.yml` | `TestAuthorize`, `TestReleaseVersionAndImageAction` |
 | `govulncheck` on every pull request and Trivy on released images | `.github/workflows/test.yml` | CI |
@@ -41,7 +41,7 @@ This document describes what Vault Gate MCP protects, from whom, and how. Report
 The M7 review covered every row of the table above. It found:
 
 - **F1: byte-exact deny matching.** A deny pattern such as `Private` didn't hide `private/x.md` or a folder uploaded in NFD form. Fixed: deny patterns also match folded forms (README [Permissions](../README.md#permissions)).
-- **F2: no body-read or idle timeouts, and the 1 MB default header cap.** A slow client could hold a connection and a handler indefinitely. Fixed: a 30 s body-read deadline, a 120 s idle timeout and a 64 KiB header cap. `ReadTimeout` was deliberately not used, because net/http cancels the request context when it passes, which would cut off long-running write tools.
+- **F2: no body-read or idle timeouts, and the 1 MB default header cap.** A slow client could hold a connection and a handler indefinitely. Fixed: a 30 s body-read deadline, a 120 s idle timeout and a 64 KiB header cap. The body is read only after the token check and the concurrency slot, and a `401` or `429` closes the connection, so an unauthenticated peer never gets its body read or buffered. `ReadTimeout` was deliberately not used, because net/http cancels the request context when it passes, which would cut off long-running write tools.
 - **F3: unbounded concurrent requests per client.** A runaway agent could exhaust the server. Fixed: at most 8 in-flight `/mcp` requests per client; more get `429`.
 - **F4: no dependency vulnerability check before release.** Trivy only scanned released images. Fixed: `govulncheck` runs in CI on every pull request and fails on a reachable known vulnerability.
 - **F5: plain HTTP only.** The server doesn't terminate TLS. Documented under [Deployment checklist](#deployment-checklist) and in the README's known limitations.

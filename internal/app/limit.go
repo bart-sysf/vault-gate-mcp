@@ -12,7 +12,8 @@ import (
 const maxConcurrentPerClient = 8
 
 // limitPerClient lets at most n requests per client through at once. clientOf
-// names the request's client; "" passes without a limit. Extra requests get 429.
+// names the request's client; "" passes without a limit. Extra requests get 429
+// and close the connection, so their unread body is not waited for.
 func limitPerClient(n int, clientOf func(*http.Request) string, log *slog.Logger, next http.Handler) http.Handler {
 	var mu sync.Mutex
 	slots := map[string]chan struct{}{} // client names are a fixed, small set
@@ -39,6 +40,7 @@ func limitPerClient(n int, clientOf func(*http.Request) string, log *slog.Logger
 			next.ServeHTTP(w, r)
 		default:
 			w.Header().Set("Retry-After", "1")
+			w.Header().Set("Connection", "close")
 			http.Error(w, "too many concurrent requests", http.StatusTooManyRequests)
 			log.Warn("request limit reached", "client", name)
 		}
@@ -53,10 +55,13 @@ func clientName(r *http.Request) string {
 	return ""
 }
 
-// bearerChain wraps next in the bearer-token check, which answers
-// unauthenticated requests before they take a slot, and the per-client
-// concurrency limit.
+// bearerChain wraps next in the bearer-token check, the per-client
+// concurrency limit and the bounded body read, in that order. The token check
+// uses the headers only, so an unauthenticated request is answered before its
+// body is read and never takes a slot; a body is buffered only for a client
+// holding a slot.
 func (a *App) bearerChain(next http.Handler) http.Handler {
 	bearer := auth.RequireBearerToken(a.verifyToken, &auth.RequireBearerTokenOptions{})
-	return challenge(bearer(limitPerClient(maxConcurrentPerClient, clientName, a.log, next)))
+	return challenge(bearer(limitPerClient(maxConcurrentPerClient, clientName, a.log,
+		readBodyWithin(bodyReadTimeout, maxRequestBodyBytes+1, next))))
 }
