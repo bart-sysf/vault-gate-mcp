@@ -189,6 +189,7 @@ func (w *Writer) update(ctx context.Context, req UpdateRequest) (UpdateResult, s
 	if err := w.d.History.SavePending(pending, next); err != nil {
 		w.d.Log.Error("pending copy failed", "path", req.Path, "operation_id", opID, "error", err.Error())
 		w.setState(context.WithoutCancel(ctx), opID, index.OpFailed, "pending copy failed")
+		w.removePending(opID) // the content file may have been written
 		return UpdateResult{}, opID, fmt.Errorf("%w: %v", ErrBackup, err)
 	}
 
@@ -199,7 +200,7 @@ func (w *Writer) update(ctx context.Context, req UpdateRequest) (UpdateResult, s
 	if opts.ContentType == "" {
 		opts.ContentType = contentType
 	}
-	atomic := capability == storage.CapFull
+	atomic := capability == storage.CapFull && info.ETag != ""
 	if atomic {
 		opts.IfMatch = info.ETag
 	}

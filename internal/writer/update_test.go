@@ -621,3 +621,47 @@ func TestAfterPollPrunes(t *testing.T) {
 		t.Error("pruned logged without deletions")
 	}
 }
+
+// etagless hides the ETag of every Get, like a backend that sends none.
+type etagless struct{ *recorder }
+
+func (s etagless) Get(ctx context.Context, key string, maxBytes int64) ([]byte, storage.ObjectInfo, error) {
+	data, info, err := s.recorder.Get(ctx, key, maxBytes)
+	info.ETag = ""
+	return data, info, err
+}
+
+func TestUpdateFullWithoutETag(t *testing.T) {
+	e := planEnv(t, "full")
+	rec := &recorder{Memory: e.st}
+	e.open(etagless{rec}, updateRand)
+	res, err := e.update(editReq(planRev))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Atomic || rec.opts(t).IfMatch != "" {
+		t.Errorf("Atomic = %v, IfMatch = %q; want false, empty", res.Atomic, rec.opts(t).IfMatch)
+	}
+}
+
+func TestUpdatePendingCopyFails(t *testing.T) {
+	e := planEnv(t, "none")
+	// pending/<op>.json is a directory, so the sidecar write fails after the
+	// content file was written.
+	if err := os.MkdirAll(filepath.Join(e.hdir, "pending", opID+".json", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.update(editReq(planRev))
+	if werr := wantErr(t, err, ErrBackup, planPath); werr.OperationID != opID {
+		t.Errorf("OperationID = %q", werr.OperationID)
+	}
+	if ops := e.ops(index.OpFailed); len(ops) != 1 || ops[0].Error != "pending copy failed" {
+		t.Errorf("failed = %+v", ops)
+	}
+	if _, err := os.Stat(filepath.Join(e.hdir, "pending", opID+".md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("orphan pending content: %v", err)
+	}
+	if got := e.st.Calls(); slices.Contains(got, "Put") {
+		t.Errorf("calls = %v", got)
+	}
+}

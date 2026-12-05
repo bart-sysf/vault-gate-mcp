@@ -2,22 +2,22 @@ package mcpserver
 
 // Error codes returned in tool errors.
 const (
-	CodeNotFound           = "NOT_FOUND"
-	CodePermissionDenied   = "PERMISSION_DENIED"
-	CodeInvalidPath        = "INVALID_PATH"
-	CodeInvalidInput       = "INVALID_INPUT"
-	CodeInvalidSearchQuery = "INVALID_SEARCH_QUERY"
-	CodeInitialSyncPending = "INITIAL_SYNC_PENDING"
-	CodeContentTooLarge    = "CONTENT_TOO_LARGE"
-	CodeInternal           = "INTERNAL_ERROR"
-	CodeAlreadyExists      = "ALREADY_EXISTS"
-	CodeRevisionConflict   = "REVISION_CONFLICT"
-	CodeOutcomeUncertain   = "OUTCOME_UNCERTAIN"
-	CodeStorageUnavailable = "STORAGE_UNAVAILABLE"
-	CodeWriteFailed        = "WRITE_FAILED"
-	CodeNoMatch            = "NO_MATCH"
-	CodeAmbiguousMatch     = "AMBIGUOUS_MATCH"
-	CodeUnsupportedWrite   = "UNSUPPORTED_WRITE_MODE"
+	CodeNotFound             = "NOT_FOUND"
+	CodePermissionDenied     = "PERMISSION_DENIED"
+	CodeInvalidPath          = "INVALID_PATH"
+	CodeInvalidInput         = "INVALID_INPUT"
+	CodeInvalidSearchQuery   = "INVALID_SEARCH_QUERY"
+	CodeInitialSyncPending   = "INITIAL_SYNC_PENDING"
+	CodeContentTooLarge      = "CONTENT_TOO_LARGE"
+	CodeInternal             = "INTERNAL_ERROR"
+	CodeAlreadyExists        = "ALREADY_EXISTS"
+	CodeRevisionConflict     = "REVISION_CONFLICT"
+	CodeOutcomeUncertain     = "OUTCOME_UNCERTAIN"
+	CodeStorageUnavailable   = "STORAGE_UNAVAILABLE"
+	CodeWriteFailed          = "WRITE_FAILED"
+	CodeNoMatch              = "NO_MATCH"
+	CodeAmbiguousMatch       = "AMBIGUOUS_MATCH"
+	CodeUnsupportedWriteMode = "UNSUPPORTED_WRITE_MODE"
 )
 
 // ToolError is a tool failure. Its text is "<CODE>: <message>". Messages
@@ -52,6 +52,6 @@ var (
 	errWriteRejected = toolErr(CodeWriteFailed, "the storage rejected the write; nothing was written")
 
 	errNoMatch         = toolErr(CodeNoMatch, "old_text was not found in the note")
-	errUnsupportedMode = toolErr(CodeUnsupportedWrite, "the conditional write mode needs storage with conditional overwrites; nothing was written")
+	errUnsupportedMode = toolErr(CodeUnsupportedWriteMode, "the conditional write mode needs storage with conditional overwrites; nothing was written")
 	errBackupFailed    = toolErr(CodeInternal, "the backup could not be saved; nothing was written")
 )
