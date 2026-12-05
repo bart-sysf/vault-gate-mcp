@@ -50,7 +50,8 @@ storage:
   # none, create (If-None-Match only) or full (If-None-Match and If-Match).
   # With auto and a client that can write, the server probes the backend and
   # writes the marker object <prefix>.vault-gate-mcp/conditional-probe.
-  # Declare the value to skip the probe.
+  # Declare the value to skip the probe. Updates use it too: guarded sends
+  # If-Match with full, and conditional needs full.
   conditional_writes: auto
 
 mirror:
@@ -84,11 +85,15 @@ index:
   database: /data/index.db
 
 history:
-  # Backups of notes taken before the server changes them.
+  # Backups of notes taken before the server changes them, pending copies of
+  # updates in flight, conflict copies and recovery copies of deleted notes.
+  # Inspect it with: vault-gate-mcp history
   directory: /data/history
-  # Keep backups for this many days (1 to 3650) ...
+  # Prune update backups older than this many days (1 to 3650) after each
+  # poll ...
   retention_days: 90
-  # ... but always keep at least this many revisions per note (1 to 1000).
+  # ... but always keep at least this many backups per note (1 to 1000).
+  # Conflict copies are never pruned.
   minimum_revisions: 10
 
 # MCP clients allowed to connect. Each needs its own bearer token of at least
@@ -98,16 +103,19 @@ clients:
     token_env: AGENT_MCP_TOKEN
     # token_file: /run/secrets/agent_mcp_token
     permissions:
-      # Vault-relative path patterns the client may read, create notes in,
-      # or never access. Deny always wins.
+      # Vault-relative path patterns the client may read, write (create and,
+      # with guarded or conditional, change notes), or never access. Deny
+      # always wins.
       read:
         - "**"
       write: []
       deny: []
       # read_only, create_only, guarded or conditional. Any mode but
       # read_only, with write patterns, gives the client create_note and
-      # propose_note_update. For now guarded and conditional act like
-      # create_only.
+      # propose_note_update. guarded also gives append_note, edit_note and
+      # replace_note on any backend (with If-Match when conditional_writes is
+      # full). conditional gives them only with full conditional writes and
+      # fails closed otherwise.
       write_mode: read_only
       # Tools the client may call; empty means all tools.
       tools: []

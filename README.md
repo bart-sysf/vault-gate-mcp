@@ -39,7 +39,7 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `storage.secret_key_env` / `_file` | string | — | exactly one required |
 | `storage.request_timeout` | duration | `30s` | 1s–5m |
 | `storage.max_retries` | int | `3` | 0–10 |
-| `storage.conditional_writes` | string | `auto` | `auto`, `none`, `create` or `full`: the backend's conditional-write support. `auto` probes it at startup when a client can write (see [Writes](#writes)); a declared value is used as is |
+| `storage.conditional_writes` | string | `auto` | `auto`, `none`, `create` or `full`: the backend's conditional-write support. `auto` probes it at startup when a client can write (see [Writes](#writes)); a declared value is used as is. Updates use it too: `guarded` sends `If-Match` with `full`, and `conditional` needs `full` |
 | `mirror.directory` | string | `/data/mirror` | absolute, clean path |
 | `mirror.poll_interval` | duration | `30s` | 5s–24h |
 | `mirror.download_concurrency` | int | `4` | 1–32 |
@@ -49,13 +49,13 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `mirror.exclude` | list of strings | empty | valid glob patterns (see [Exclusions](#exclusions)) |
 | `index.database` | string | `/data/index.db` | absolute, clean path ending in `.db`, not inside `mirror.directory` |
 | `history.directory` | string | `/data/history` | absolute, clean path, not inside `mirror.directory` |
-| `history.retention_days` | int | `90` | 1–3650 |
-| `history.minimum_revisions` | int | `10` | 1–1000 |
+| `history.retention_days` | int | `90` | 1–3650; update backups older than this are pruned after each poll, and resolved journal entries are deleted (see [History](#history)) |
+| `history.minimum_revisions` | int | `10` | 1–1000; the newest backups of each note that pruning always keeps |
 | `clients` | list | — | at least one; names unique |
 | `clients[].name` | string | — | `a-z`, `0-9`, `_` and `-`, starting with a letter or digit, at most 63 characters |
 | `clients[].token_env` / `token_file` | string | — | exactly one required; token at least 32 bytes; no two clients may share a token |
-| `clients[].permissions.read` / `write` / `deny` | list of strings | empty | patterns as for `mirror.exclude`; `write` names where the client may create notes |
-| `clients[].permissions.write_mode` | string | `read_only` | `read_only`, `create_only`, `guarded` or `conditional`; any mode but `read_only`, together with `write` patterns, gives the client the write tools. For now `guarded` and `conditional` act like `create_only` |
+| `clients[].permissions.read` / `write` / `deny` | list of strings | empty | patterns as for `mirror.exclude`; `write` names where the client may create and, with an update mode, change notes |
+| `clients[].permissions.write_mode` | string | `read_only` | `read_only`, `create_only`, `guarded` or `conditional`; any mode but `read_only`, together with `write` patterns, gives the client the write tools. `create_only` only creates notes. `guarded` adds the update tools on any backend. `conditional` adds them only for storage with full conditional writes: a declared `none` or `create` is a configuration error, and with `auto` the update tools return `UNSUPPORTED_WRITE_MODE` unless the probe finds `full` (see [Writes](#writes)) |
 | `clients[].permissions.tools` | list of strings | empty (all tools) | known tool names (see [Tools](#tools)); names of tools from later milestones are accepted and have no effect yet |
 | `logging.level` | string | `info` | `debug`, `info`, `warn` or `error` |
 | `logging.format` | string | `json` | `json` or `text` |
@@ -97,9 +97,11 @@ With `read: ["Inbox/**"]`, `InboxBackup/b.md` is not readable.
 
 A client gets the write tools (`create_note`, `propose_note_update`) when its `write_mode` is not `read_only` and its `write` list is non-empty; `tools` can still narrow them. It may create a note where the path matches a `write` pattern and no `deny` pattern. `create_note` with an exact `path` also needs read permission on that path, so `ALREADY_EXISTS` never reveals a note the client can't read. See [Writes](#writes).
 
+A client with `write_mode` `guarded` or `conditional` and a non-empty `write` list also gets the update tools (`append_note`, `edit_note`, `replace_note`), again narrowed by `tools`. An update needs both read and write permission on the note.
+
 ## Tools
 
-The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). The write tools, registered only for clients that may write (see [Permissions](#permissions)), create new notes and never change existing ones (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`, `openWorldHint: false`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
+The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). The write tools, registered only for clients that may write (see [Permissions](#permissions)), create new notes and never change existing ones (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`, `openWorldHint: false`). The update tools change existing notes and are registered only for the `guarded` and `conditional` write modes (`readOnlyHint: false`, `idempotentHint: false`, `openWorldHint: false`; `destructiveHint` is `false` for `append_note` and `true` for `edit_note` and `replace_note`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
 
 | Tool | Inputs | Returns |
 |---|---|---|
@@ -111,6 +113,9 @@ The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `des
 | `get_vault_status` | none | `initial_sync_complete`, `last_success_at`, `storage_reachable`, `stale`, `accessible_notes` (notes this client can read) |
 | `create_note` | `content`; either `path` (an exact note path that must not exist yet) or `folder` (default the root) and `title` (at most 1024 bytes) | `path`, `title`, `revision`, `size_bytes`, `atomic_create`, `operation_id` |
 | `propose_note_update` | `target_path`, `target_revision` (the revision you read), `changes` (free-form Markdown), `reason` (at most 1000 bytes), `folder` (writable, empty for the root) | as `create_note`, for the new proposal note; the target is not changed |
+| `append_note` | `path`, `expected_revision` (the revision you last read), `content` (non-empty; a newline is inserted first when the note doesn't end with one) | `path`, `title`, `revision`, `previous_revision`, `size_bytes`, `atomic_update`, `operation_id`, `changed` |
+| `edit_note` | `path`, `expected_revision`, `old_text` (must occur exactly once, matched byte for byte), `new_text` (different from `old_text`) | as `append_note` |
+| `replace_note` | `path`, `expected_revision`, `content` (the whole new note, may be empty) | as `append_note`; identical content gives `changed: false` and no write |
 
 Paths are vault-relative, such as `Projects/Plan.md`; folders have no trailing `/`. Every list in an output is an array, `[]` when empty.
 
@@ -140,20 +145,23 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 | `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror, below an existing note, or that is already a folder of notes. |
 | `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
-| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`). |
+| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`), or an update tool's fields (an empty `expected_revision`, `content` for `append_note` or `old_text`, `new_text` equal to `old_text`). |
 | `INVALID_SEARCH_QUERY` | The query breaks the [search syntax](#search-syntax). |
 | `INITIAL_SYNC_PENDING` | The vault hasn't been synchronized yet. |
 | `CONTENT_TOO_LARGE` | A `read_notes` item didn't fit in the response size limit; read it separately. Or the content to write exceeds `mirror.max_note_size_bytes`. |
 | `ALREADY_EXISTS` | A note already exists at the exact `path` given to `create_note`. Nothing was written. |
-| `REVISION_CONFLICT` | `target_revision` isn't the target's current revision, which the message gives. Read the note again. |
-| `STORAGE_UNAVAILABLE` | Storage can't be written now: the conditional-write probe hasn't succeeded yet, or the existence check failed. Nothing was written. |
+| `REVISION_CONFLICT` | `target_revision` or `expected_revision` isn't the note's current revision, or the storage rejected the update because the note changed, or another writer replaced the change right after it was written. The message gives the current revision when known, the conflict id of the saved conflict copy and, for a write that reached storage, the operation id; never the path. Read the note again before retrying. |
+| `NO_MATCH` | `edit_note`: `old_text` doesn't occur in the note. Nothing was written. |
+| `AMBIGUOUS_MATCH` | `edit_note`: `old_text` occurs more than once (the message gives the count, overlapping matches included). Include more surrounding text. Nothing was written. |
+| `UNSUPPORTED_WRITE_MODE` | The client's write mode is `conditional` and the storage doesn't support conditional overwrites (`full`). Nothing was written. |
+| `STORAGE_UNAVAILABLE` | Storage can't be written now: the conditional-write probe hasn't succeeded yet, the existence check failed, or the note to update couldn't be fetched. Nothing was written. |
 | `WRITE_FAILED` | Storage rejected the write. Nothing was written. |
 | `OUTCOME_UNCERTAIN` | The write may or may not have been applied, for example after a timeout. The message names the operation and the path. Don't retry; check the path with `read_note` or `list_notes` after the next sync. |
-| `INTERNAL_ERROR` | An unexpected local error; details are in the server log. |
+| `INTERNAL_ERROR` | An unexpected local error; details are in the server log. For an update, `the backup could not be saved; nothing was written` means the backup or pending copy under `history.directory` failed, so the note was left unchanged. |
 
 ## Writes
 
-The write tools only create notes; they never overwrite or delete an existing note. Changing existing notes comes in M5.
+`create_note` and `propose_note_update` only create notes; they never overwrite or delete an existing note. The update tools change existing notes under the client's write mode. No tool deletes, moves or renames a note.
 
 - **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Garage configuration 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
 - **Proposals.** `propose_note_update` checks that the target is readable and still at `target_revision`, then creates `<folder>/Proposal <target title> <8 hex>.md` with frontmatter (`vault_gate_proposal: true`, `target`, `target_revision`, `reason`, `client`, `created_at`), a link to the target, the reason and the changes. The target isn't changed.
@@ -161,6 +169,33 @@ The write tools only create notes; they never overwrite or delete an existing no
 - **Atomic creates.** With `storage.conditional_writes` `create` or `full`, a write is a single `PUT` with `If-None-Match: *`, so it can't replace an object created at the same moment (`atomic_create: true`). With `none`, the server checks with `HEAD` and then writes (`atomic_create: false`): an object created by someone else between those two requests can be overwritten. Creates within one server are serialized, so the server never races with itself.
 - **The probe.** With `auto` and at least one client that can write, the server probes the backend in the background at startup, and again after each poll until a probe succeeds. Write tools return `STORAGE_UNAVAILABLE` until then. The probe writes a marker object at `<storage.prefix>.vault-gate-mcp/conditional-probe`, which is never deleted and never mirrored. It logs `conditional writes detected` with the result. Declare the value to skip the probe.
 - **Journal and uncertain outcomes.** Every write attempt is recorded in the index before its `PUT` and is never retried automatically. When a `PUT` gets no clear answer, the server reads the object back once. If the outcome is still unknown, the tool returns `OUTCOME_UNCERTAIN` with the operation id and path, and the server checks the path again after every poll, logging `operation resolved` once it knows. Resolved entries are kept for `history.retention_days`.
+
+### Updates
+
+`append_note`, `edit_note` and `replace_note` change one existing note per call. Updates and creates within one server are serialized.
+
+- **Expected revision.** Each call names the revision the agent last read. The server fetches the note from storage and compares its revision with `expected_revision` byte for byte. On a mismatch it returns `REVISION_CONFLICT` with the current revision, saves the attempted change as a conflict copy, and refreshes the mirror and index from storage, so the next `read_note` returns the current revision.
+- **Backup first.** Before the `PUT`, the fetched content is saved as a backup under `history.directory` (see [History](#history)), the operation is journaled with the revision it is based on, and the new content is kept in `pending/` until the outcome is known. If the backup or pending copy can't be saved, nothing is written (`INTERNAL_ERROR`).
+- **Write modes.** With `storage.conditional_writes` `full`, the `PUT` carries `If-Match` with the fetched ETag, so the storage rejects it if the note changed in the meantime (`atomic_update: true`). Otherwise (`guarded` on a backend without conditional overwrites) the server compares and then writes (`atomic_update: false`). The `conditional` mode never falls back: without `full` it returns `UNSUPPORTED_WRITE_MODE`, and a declared `none` or `create` is rejected at startup.
+- **Read-back.** After a successful `PUT` the server reads the note back. If another writer replaced it right away, the tool returns `REVISION_CONFLICT` naming the conflict copy and the operation, and the mirror gets the content found. Otherwise the new content is in the mirror and the index before the tool returns.
+- **Uncertain outcomes.** As for creates: a `PUT` without a clear answer is checked once, then reported as `OUTCOME_UNCERTAIN` and resolved after later polls. The new content stays in `pending/<operation id>.md` until then.
+- **Metadata.** An update keeps the note's `Content-Type` and every `x-amz-meta-*` value, because an S3 `PUT` replaces them. An existing `mtime` value is set to the write time in decimal seconds with three decimals (for example `1796378400.000`), so sync plugins that read it see the change; no `mtime` is added when absent.
+- **The race window of `guarded`.** Without conditional overwrites, the check and the `PUT` are two requests. A write by a person or a sync plugin that lands between them is overwritten: the backup holds the content the server read, not the content that slipped in, and the read-back only catches writes that land after the server's own. `atomic_update: false` tells the agent which case applies. Use `conditional` (or `guarded` on a backend with `full`) where this matters.
+
+## History
+
+The server keeps local copies under `history.directory`, outside the mirror. Directories are created `0700` and files `0600`.
+
+- `backups/<vault path>/<UTC YYYYMMDDTHHMMSSZ>-<operation id>.md`: the content of a note before an update, with a `.json` sidecar (revision, ETag, operation, client, tool, time).
+- `pending/<operation id>.md`: the new content of an update in flight, with a `.json` sidecar. It is removed once the operation is applied, failed or found not applied; copies of uncertain operations stay until they are resolved.
+- `conflicts/<UTC YYYYMMDDTHHMMSSZ>-<conflict id>.json`: an update that couldn't be applied or was replaced, with the expected and current revisions and the tool input.
+- `removed/`: recovery copies of notes deleted remotely (see [Recovery copies](#recovery-copies)).
+
+After every poll, backups older than `history.retention_days` are deleted, except the newest `history.minimum_revisions` of each note, which are always kept. Conflict copies, pending copies and `removed/` are never pruned; clean `conflicts/` by hand when you have reviewed them.
+
+`vault-gate-mcp history [--config <path>] [--path <note>] [--operation <id>]` prints one JSON object per line for every backup, pending and conflict sidecar, sorted by time, with `file` naming the content file relative to `history.directory`. It reads only that directory and takes no lock, so it works while the server runs; it never prints the content files. Unreadable sidecars are reported on stderr and skipped.
+
+To restore a note, find its backup with `history --path <note>`, then copy the backup `.md` content back with `replace_note` or into the vault. History is a safety net for agent edits, not a substitute for backups of the bucket.
 
 ## Exclusions
 
@@ -235,6 +270,7 @@ A missing or empty index is also rebuilt automatically at startup. Notes indexed
 
 - `vault-gate-mcp --config <path>` runs the server. It stops gracefully on SIGINT or SIGTERM.
 - `vault-gate-mcp rebuild-index [--config <path>]` rebuilds the index from the mirror (see [Rebuilding the index](#rebuilding-the-index)). It exits 0 on success, 1 on a runtime error (including a running server) and 2 on a configuration error.
+- `vault-gate-mcp history [--config <path>] [--path <note>] [--operation <id>]` lists backups, pending copies and conflict copies as JSON lines on stdout (see [History](#history)). It exits 0 on success, including when sidecars were skipped, 1 on a read error and 2 on a configuration error.
 - `vault-gate-mcp healthcheck [--url <url>]` exits 0 when the URL (default `http://127.0.0.1:8080/healthz`) answers 200 within 3 seconds. The container health check uses it.
 - `vault-gate-mcp --version` prints the version.
 

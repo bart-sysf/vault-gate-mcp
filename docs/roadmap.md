@@ -13,7 +13,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 | M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Done |
 | M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Done |
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Done |
-| M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Planned |
+| M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Done |
 | M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Planned |
 | M7 | Hardening and release | Definition of done met; ready to publish as open source | Planned |
 
