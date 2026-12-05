@@ -44,6 +44,11 @@ var (
 	errQueryUnparsable   = toolErr(CodeInvalidSearchQuery, "query could not be parsed")
 	errInternal          = toolErr(CodeInternal, "internal error")
 
+	errInvalidTag    = toolErr(CodeInvalidInput, "invalid tag")
+	errTooManyTags   = toolErr(CodeInvalidInput, "tags must hold at most 10 entries")
+	errTaskStatus    = toolErr(CodeInvalidInput, "status must be open, done or all")
+	errPathAndFolder = toolErr(CodeInvalidInput, "give path or folder, not both")
+
 	errWriteDenied   = toolErr(CodePermissionDenied, "writing to this path is not allowed")
 	errNotCreatable  = toolErr(CodeInvalidPath, "notes cannot be created at this path")
 	errContentLarge  = toolErr(CodeContentTooLarge, "content exceeds the maximum note size")

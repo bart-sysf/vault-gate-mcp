@@ -224,7 +224,16 @@ func (s *server) readNotes(ctx context.Context, c *call, in ReadNotesIn) (ReadNo
 
 func (s *server) searchNotes(ctx context.Context, c *call, in SearchIn) (SearchOut, *ToolError) {
 	c.with("query_bytes", len(in.Query))
-	fts, terr := BuildQuery(in.Query, in.In)
+	tags, terr := normalizeTags(in.Tags)
+	if terr != nil {
+		return SearchOut{}, terr
+	}
+	var fts string
+	if strings.TrimSpace(in.Query) == "" && len(tags) > 0 {
+		terr = checkIn(in.In)
+	} else {
+		fts, terr = BuildQuery(in.Query, in.In)
+	}
 	if terr != nil {
 		return SearchOut{}, terr
 	}
@@ -236,7 +245,7 @@ func (s *server) searchNotes(ctx context.Context, c *call, in SearchIn) (SearchO
 		return SearchOut{}, terr
 	}
 	out := SearchOut{Results: []SearchResult{}}
-	err := s.d.Index.SearchEach(ctx, fts, in.Folder, nil, func(h index.Hit) bool {
+	err := s.d.Index.SearchEach(ctx, fts, in.Folder, tags, func(h index.Hit) bool {
 		if !s.p.CanRead(h.Path) {
 			return true
 		}

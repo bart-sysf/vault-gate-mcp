@@ -104,7 +104,8 @@ func toolNames(t *testing.T, e *env, p *policy.Policy) map[string]bool {
 func TestWriteToolRegistration(t *testing.T) {
 	e := newEnv(t)
 	e.withWriter("full", nil)
-	readTools := []string{"get_vault_status", "list_folders", "list_notes", "read_note", "read_notes", "search_notes"}
+	readTools := []string{"get_backlinks", "get_note_metadata", "get_note_outline", "get_outgoing_links", "get_vault_status",
+		"list_folders", "list_notes", "list_tags", "list_tasks", "read_note", "read_notes", "search_notes"}
 
 	for _, p := range []*policy.Policy{
 		writePolicy("read_only", "Inbox"),
@@ -129,7 +130,7 @@ func TestWriteToolRegistration(t *testing.T) {
 			t.Errorf("%s without write: tools = %v", mode, got)
 		}
 	}
-	for mode, n := range map[string]int{"create_only": 8, "guarded": 11, "conditional": 11} {
+	for mode, n := range map[string]int{"create_only": 14, "guarded": 17, "conditional": 17} {
 		names := toolNames(t, e, writePolicy(mode, "Inbox"))
 		if !names["create_note"] || !names["propose_note_update"] || len(names) != n {
 			t.Errorf("%s: tools = %v", mode, names)

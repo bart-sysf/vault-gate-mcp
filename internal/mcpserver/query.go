@@ -18,13 +18,21 @@ type term struct {
 	prefix bool
 }
 
+// checkIn accepts the search scopes "" (all), "all" and "title".
+func checkIn(in string) *ToolError {
+	if in != "" && in != "all" && in != "title" {
+		return toolErr(CodeInvalidInput, "in must be all or title")
+	}
+	return nil
+}
+
 // BuildQuery compiles the simple search syntax into an FTS5 query: terms
 // separated by whitespace, each a bare word (optionally ending in "*" for a
 // prefix) or a "quoted phrase", all required. in is "all" (or empty) or
 // "title"; "title" limits the match to note titles.
 func BuildQuery(q, in string) (string, *ToolError) {
-	if in != "" && in != "all" && in != "title" {
-		return "", toolErr(CodeInvalidInput, "in must be all or title")
+	if terr := checkIn(in); terr != nil {
+		return "", terr
 	}
 	q = strings.TrimSpace(q)
 	switch {
