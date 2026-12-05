@@ -63,6 +63,7 @@ type ReconcileResult struct {
 	Removed     int
 	DeletedRows int
 	Unchanged   int
+	Reindexed   int // unchanged files whose metadata was re-extracted
 }
 
 // PollResult counts what a poll did.
@@ -155,7 +156,8 @@ func (s *Syncer) Run(ctx context.Context) {
 
 // Reconcile brings the index in line with the mirror without contacting
 // storage. Ineligible files are removed, new or changed files are indexed as
-// unverified, and rows without a file are deleted.
+// unverified, and rows without a file are deleted. Unchanged files whose
+// metadata is older than index.MetadataVersion get it re-extracted.
 func (s *Syncer) Reconcile(ctx context.Context) (ReconcileResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,7 +201,14 @@ func (s *Syncer) Reconcile(ctx context.Context) (ReconcileResult, error) {
 		seen[f.path] = true
 		hash := index.ContentHash(data)
 		if row, ok := rows[f.path]; ok && row.ContentHash == hash {
-			res.Unchanged++
+			if row.MetadataVersion < index.MetadataVersion {
+				if err := s.d.Index.ReindexMetadata(ctx, f.path, string(data)); err != nil {
+					return res, err
+				}
+				res.Reindexed++
+			} else {
+				res.Unchanged++
+			}
 			continue
 		}
 		n := index.Note{
@@ -225,7 +234,7 @@ func (s *Syncer) Reconcile(ctx context.Context) (ReconcileResult, error) {
 		res.DeletedRows++
 	}
 	s.d.Log.Info("index reconciled", "indexed", res.Indexed, "removed", res.Removed,
-		"deleted_rows", res.DeletedRows, "unchanged", res.Unchanged)
+		"deleted_rows", res.DeletedRows, "unchanged", res.Unchanged, "reindexed", res.Reindexed)
 	return res, nil
 }
 
