@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -72,7 +73,7 @@ func parseFrontmatter(m *Meta, block string, tags map[string]bool) {
 		}
 	}
 	splitTags := func(s string) []string {
-		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' })
+		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	}
 	for _, key := range []string{"tags", "tag"} {
 		for _, t := range listValues(mapValue(root, key), splitTags) {
@@ -145,6 +146,9 @@ func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
 		out := make(map[string]any, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
+			if *count++; *count > maxYAMLNodes {
+				return nil, errComplex
+			}
 			if k.Kind != yaml.ScalarNode {
 				continue
 			}

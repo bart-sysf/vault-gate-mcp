@@ -148,7 +148,7 @@ Anything else returns `INVALID_SEARCH_QUERY` with the reason.
 
 The server extracts metadata from each note when it indexes it and never changes the note. Extraction is line-based and never fails: whatever it can't parse is simply missing from the metadata, and the note stays readable and searchable.
 
-- **Frontmatter**: a YAML block between a first line `---` (after an optional byte order mark) and the next line `---`. It is returned as a JSON object: numbers, booleans and `null` keep their type, and everything else, including dates, is a string. Invalid YAML, a repeated key, a block that isn't a mapping, or one with more than 10000 values or aliases nested deeper than 32, gives `frontmatter: {}` with `frontmatter_error`. A note without that block has `frontmatter: {}`.
+- **Frontmatter**: a YAML block between a first line `---` (after an optional byte order mark) and the next line `---`. It is returned as a JSON object: numbers, booleans and `null` keep their type, and everything else, including dates, is a string. Invalid YAML, a repeated key, a block that isn't a mapping, or one with more than 10000 YAML nodes (keys and values) or aliases nested deeper than 32, gives `frontmatter: {}` with `frontmatter_error`. A note without that block has `frontmatter: {}`.
 - **Aliases**: the `aliases` list (or the older `alias`), or a comma-separated string. Aliases are returned but never resolve links.
 - **Tags**: from the frontmatter `tags` (or `tag`) list, or a string separated by commas or spaces, and from `#tag` in the text at the start of a line or after whitespace. A tag holds letters, numbers, `_`, `-`, `/` and symbols such as emoji, needs at least one character that isn't a number (`#1984` isn't a tag), and nests with `/`. Tags are compared and returned in lowercase.
 - **Headings**: ATX headings (`#` to `######` followed by a space), with their 1-based line in the file, frontmatter included.
@@ -163,7 +163,7 @@ The server extracts metadata from each note when it indexes it and never changes
 
 Text in fenced code blocks (```` ``` ```` or `~~~`), inline code spans and `%%` comments is ignored for tags, links, headings and tasks. Each note keeps at most 10000 headings, links and tasks.
 
-Known limitations: setext headings (underlined with `===`), indented code blocks, tasks inside block quotes, reference-style links (`[a][ref]`) and HTML comments aren't recognized; Unicode normalization of paths isn't applied; plugin task syntax (dates, priorities) is kept as plain text; aliases, block ids (`#^id`) and headings in link subpaths aren't used for resolution; unlinked mentions aren't reported. No tool writes metadata.
+Heading and task `text` is the rest of the line as written, so inline code or a `%%` comment on that line stays in it. Known limitations: setext headings (underlined with `===`), indented code blocks, tasks inside block quotes, reference-style links (`[a][ref]`) and HTML comments aren't recognized; Unicode normalization of paths isn't applied; plugin task syntax (dates, priorities) is kept as plain text; aliases, block ids (`#^id`) and headings in link subpaths aren't used for resolution; unlinked mentions aren't reported. No tool writes metadata.
 
 ## Errors
 

@@ -99,6 +99,7 @@ func TestParseFrontmatter(t *testing.T) {
 		{"trailing spaces", "--- \t\ntags: [a]\n---  \n", map[string]any{"tags": []any{"a"}}, true, "", []string{"a"}, nil},
 		{"alias values", "---\naliases: [2024, ~, \" x \", x, \"\"]\n---\n", map[string]any{"aliases": []any{int64(2024), nil, " x ", "x", ""}}, true, "", nil, []string{"2024", "x"}},
 		{"tag values", "---\ntags: [\"#A\", ~, 1984, \"a b\", {x: 1}]\ntag: \"#B, c\"\n---\n", map[string]any{"tags": []any{"#A", nil, int64(1984), "a b", map[string]any{"x": int64(1)}}, "tag": "#B, c"}, true, "", []string{"a", "b", "c"}, nil},
+		{"unicode space", "---\ntags: \"a\u00a0b\"\n---\n", map[string]any{"tags": "a\u00a0b"}, true, "", []string{"a", "b"}, nil},
 		{"floats", "---\na: 1.5\nb: .inf\nc: .nan\n---\n", map[string]any{"a": 1.5, "b": ".inf", "c": ".nan"}, true, "", nil, nil},
 	}
 	for _, tt := range tests {
@@ -120,6 +121,15 @@ func TestParseFrontmatter(t *testing.T) {
 	}
 	if m := Parse("---\nitems: [" + strings.Repeat("1, ", 10001) + "1]\n---\n"); m.FrontmatterError != complex {
 		t.Errorf("10002 nodes: %q", m.FrontmatterError)
+	}
+	var keys strings.Builder
+	keys.WriteString("---\n")
+	for i := 0; i < 5001; i++ {
+		fmt.Fprintf(&keys, "k%d: 1\n", i)
+	}
+	keys.WriteString("---\n")
+	if m := Parse(keys.String()); m.FrontmatterError != complex {
+		t.Errorf("5001 keys and values: %q", m.FrontmatterError)
 	}
 }
 
