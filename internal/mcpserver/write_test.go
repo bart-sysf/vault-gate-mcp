@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
@@ -34,13 +35,28 @@ func (l localApplier) ApplyLocal(ctx context.Context, rel string, data []byte, e
 	return l.e.idx.UpsertNote(ctx, n, string(data))
 }
 
+// history returns the history directory of e, opened on first use.
+func (e *env) history() *history.History {
+	e.t.Helper()
+	if e.hist == nil {
+		e.hdir = e.t.TempDir()
+		h, err := history.Open(e.hdir)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		e.t.Cleanup(func() { _ = h.Close() })
+		e.hist = h
+	}
+	return e.hist
+}
+
 // withWriter gives e a writer over a fresh Memory with the given capability
 // setting and random bytes (nil: crypto/rand).
 func (e *env) withWriter(setting string, rnd []byte) *storage.Memory {
 	e.t.Helper()
 	st := storage.NewMemory()
 	d := writer.Deps{
-		Storage: st, Index: e.idx, Local: localApplier{e}, Caps: writer.NewCapabilities(setting),
+		Storage: st, Index: e.idx, Local: localApplier{e}, Caps: writer.NewCapabilities(setting), History: e.history(),
 		Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Now: func() time.Time { return e.now },
 	}
 	if rnd != nil {
@@ -113,9 +129,9 @@ func TestWriteToolRegistration(t *testing.T) {
 			t.Errorf("%s without write: tools = %v", mode, got)
 		}
 	}
-	for _, mode := range []string{"create_only", "guarded", "conditional"} {
+	for mode, n := range map[string]int{"create_only": 8, "guarded": 11, "conditional": 11} {
 		names := toolNames(t, e, writePolicy(mode, "Inbox"))
-		if !names["create_note"] || !names["propose_note_update"] || len(names) != 8 {
+		if !names["create_note"] || !names["propose_note_update"] || len(names) != n {
 			t.Errorf("%s: tools = %v", mode, names)
 		}
 	}
@@ -298,6 +314,14 @@ func TestLogsWriteTools(t *testing.T) {
 	st.FailNextPut(errors.New("connection reset"), false)
 	callTool(t, cs, "create_note", map[string]any{"path": "Inbox/u.md", "content": writeMarker})
 
+	// Update tools log path and operation_id, never the texts.
+	st.Set("vault/Inbox/a.md", []byte("alpha note\n"), testNow)
+	up := e.session(writePolicy("guarded", "Inbox"))
+	rev := index.ContentHash([]byte("alpha note\n"))
+	callTool(t, up, "edit_note", map[string]any{"path": "Inbox/a.md", "expected_revision": rev, "old_text": "alpha", "new_text": writeMarker})
+	callTool(t, up, "append_note", map[string]any{"path": "Inbox/a.md", "expected_revision": rev, "content": writeMarker})
+	callTool(t, up, "edit_note", map[string]any{"path": "Inbox/a.md", "expected_revision": "sha256:x", "old_text": writeMarker, "new_text": "y"})
+
 	var calls, created, denied []map[string]any
 	for _, l := range strings.Split(strings.TrimSpace(e.logs.String()), "\n") {
 		var m map[string]any
@@ -312,14 +336,23 @@ func TestLogsWriteTools(t *testing.T) {
 		case "permission denied":
 			denied = append(denied, m)
 		}
-		for _, k := range []string{"content", "title", "reason"} {
+		for _, k := range []string{"content", "title", "reason", "old_text", "new_text"} {
 			if _, ok := m[k]; ok {
 				t.Errorf("log line has %q: %v", k, m)
 			}
 		}
 	}
-	if len(calls) != 3 {
+	if len(calls) != 6 {
 		t.Fatalf("tool call lines = %d", len(calls))
+	}
+	for i, result := range map[int]string{3: "ok", 4: "REVISION_CONFLICT", 5: "REVISION_CONFLICT"} {
+		c := calls[i]
+		if c["tool"] == nil || c["result"] != result || c["path"] != "Inbox/a.md" {
+			t.Errorf("update log %d = %v", i, c)
+		}
+	}
+	if op, _ := calls[3]["operation_id"].(string); !strings.HasPrefix(op, "op_") {
+		t.Errorf("update log has no operation_id: %v", calls[3])
 	}
 	if calls[0]["path"] != "Inbox/new.md" || !strings.HasPrefix(calls[0]["operation_id"].(string), "op_") || calls[0]["result"] != "ok" {
 		t.Errorf("create log = %v", calls[0])

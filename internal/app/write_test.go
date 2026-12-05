@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +107,68 @@ func TestAppCreateEndToEndReadOnlyNoMarker(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "conditional writes") {
 		t.Errorf("logs = %s", logs)
+	}
+}
+
+func TestAppUpdateEndToEnd(t *testing.T) {
+	cfg := mcpConfig(t, "")
+	cfg.Storage.ConditionalWrites = "none"
+	for i := range cfg.Clients {
+		if cfg.Clients[i].Name == "beta" {
+			cfg.Clients[i].Permissions.WriteMode = "guarded"
+			cfg.Clients[i].Permissions.Write = []string{"**"}
+		}
+	}
+	st := storage.NewMemory()
+	st.SetConditionalSupport(storage.CapNone)
+	st.Set("Projects/Plan.md", []byte("# Plan\n\nLaunch in Q2.\n"), time.Now())
+	a, _, _ := newAppWith(t, cfg, st)
+	stop := serve(t, a)
+	defer func() {
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+		_ = a.Close()
+	}()
+	waitFor(t, func() bool { return a.syncer.Ready() })
+
+	srv := httptest.NewServer(a.handler)
+	defer srv.Close()
+	beta := connect(t, srv.URL+"/mcp", tokenB)
+	var read struct {
+		Revision string `json:"revision"`
+		Content  string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, beta, "read_note", map[string]any{"path": "Projects/Plan.md"})), &read); err != nil {
+		t.Fatal(err)
+	}
+	text := toolText(t, beta, "edit_note", map[string]any{
+		"path": "Projects/Plan.md", "expected_revision": read.Revision, "old_text": "Q2", "new_text": "Q3"})
+	var out struct {
+		Revision         string `json:"revision"`
+		PreviousRevision string `json:"previous_revision"`
+		AtomicUpdate     bool   `json:"atomic_update"`
+		OperationID      string `json:"operation_id"`
+		Changed          bool   `json:"changed"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("edit_note: %s", text)
+	}
+	if out.AtomicUpdate || !out.Changed || out.PreviousRevision != read.Revision ||
+		out.Revision != "sha256:92e54f4f6d8e8d93afe71b3d2fcf8399d8ec468419c7911b114e9242f3e680c2" {
+		t.Errorf("edit_note = %s", text)
+	}
+	if err := json.Unmarshal([]byte(toolText(t, beta, "read_note", map[string]any{"path": "Projects/Plan.md"})), &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Revision != out.Revision || read.Content != "# Plan\n\nLaunch in Q3.\n" {
+		t.Errorf("read_note after edit = %+v", read)
+	}
+	backups, err := filepath.Glob(filepath.Join(cfg.History.Directory, "backups", "Projects", "Plan.md", "*-"+out.OperationID+".md"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups = %v, %v", backups, err)
+	}
+	if data, _ := os.ReadFile(backups[0]); string(data) != "# Plan\n\nLaunch in Q2.\n" {
+		t.Errorf("backup = %q", data)
 	}
 }

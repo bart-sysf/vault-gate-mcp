@@ -88,3 +88,26 @@ func TestCanWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestCanUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		write []string
+		want  bool
+	}{
+		{"guarded", []string{"Inbox"}, true},
+		{"conditional", []string{"**"}, true},
+		{"create_only", []string{"Inbox"}, false},
+		{"read_only", []string{"Inbox"}, false},
+		{"guarded", nil, false},
+		{"conditional", nil, false},
+	} {
+		p := New(config.Client{Permissions: config.Permissions{Write: tc.write, WriteMode: tc.mode}})
+		if got := p.CanUpdate(); got != tc.want {
+			t.Errorf("CanUpdate(%s, %v) = %v, want %v", tc.mode, tc.write, got, tc.want)
+		}
+		if p.WriteMode() != tc.mode {
+			t.Errorf("WriteMode = %q, want %q", p.WriteMode(), tc.mode)
+		}
+	}
+}

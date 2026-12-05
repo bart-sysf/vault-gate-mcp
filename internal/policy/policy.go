@@ -62,3 +62,12 @@ func (p *Policy) CanWrite(path string) bool {
 func (p *Policy) CanCreate() bool {
 	return p.writeMode != "" && p.writeMode != "read_only" && len(p.write) > 0
 }
+
+// CanUpdate reports whether the client gets the update tools: its write mode
+// is guarded or conditional and it has write patterns.
+func (p *Policy) CanUpdate() bool {
+	return (p.writeMode == "guarded" || p.writeMode == "conditional") && len(p.write) > 0
+}
+
+// WriteMode returns the client's write mode.
+func (p *Policy) WriteMode() string { return p.writeMode }

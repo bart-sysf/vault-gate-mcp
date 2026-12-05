@@ -17,6 +17,7 @@ func TestOperationsJournal(t *testing.T) {
 		{ID: "op_c", CreatedAt: t0.Add(500 * time.Millisecond)},
 		{ID: "op_d", CreatedAt: t0.Add(2 * time.Second)},
 	}
+	ops[2].BaseHash = "sha256:base"
 	for _, op := range ops {
 		op.Client, op.Tool, op.Path, op.ContentHash, op.State, op.UpdatedAt = "agent", "create_note", "Inbox/a.md", "sha256:x", OpPending, op.CreatedAt
 		if err := x.InsertOperation(ctx, op); err != nil {
@@ -33,6 +34,9 @@ func TestOperationsJournal(t *testing.T) {
 	}
 	if want := "op_a op_c op_b op_d"; strings.Join(ids, " ") != want {
 		t.Errorf("pending order = %v, want %s", ids, want)
+	}
+	if got[0].BaseHash != "" || got[1].BaseHash != "sha256:base" {
+		t.Errorf("base hashes = %q, %q; want \"\", sha256:base", got[0].BaseHash, got[1].BaseHash)
 	}
 	if got[0].Client != "agent" || got[0].Tool != "create_note" || got[0].Path != "Inbox/a.md" || got[0].ContentHash != "sha256:x" || !got[0].CreatedAt.Equal(t0) {
 		t.Errorf("row = %+v", got[0])
@@ -86,7 +90,7 @@ func TestMigrationAddsOperations(t *testing.T) {
 	ctx := context.Background()
 	x, p := openTest(t)
 	// Turn the database back into a version-1 database with a note.
-	for _, q := range []string{"DROP TABLE operations", "DELETE FROM schema_migrations WHERE version = 2"} {
+	for _, q := range []string{"DROP TABLE operations", "DELETE FROM schema_migrations WHERE version IN (2, 3)"} {
 		if _, err := x.DB().Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -102,8 +106,8 @@ func TestMigrationAddsOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer x.Close()
-	if v := schemaVersion(t, x.DB()); v != 2 {
-		t.Errorf("version = %d, want 2", v)
+	if v := schemaVersion(t, x.DB()); v != 3 {
+		t.Errorf("version = %d, want 3", v)
 	}
 	if _, err := x.NoteByPath(ctx, "a.md"); err != nil {
 		t.Errorf("note lost in migration: %v", err)
@@ -117,5 +121,34 @@ func TestMigrationAddsOperations(t *testing.T) {
 	}
 	if got, _ := x.OperationsByState(ctx, OpUncertain); len(got) != 1 {
 		t.Errorf("Reset dropped operations: %+v", got)
+	}
+}
+
+func TestMigrationAddsBaseHash(t *testing.T) {
+	ctx := context.Background()
+	x, p := openTest(t)
+	// Turn the database back into a version-2 database with a create row.
+	for _, q := range []string{"ALTER TABLE operations DROP COLUMN base_hash", "DELETE FROM schema_migrations WHERE version = 3"} {
+		if _, err := x.DB().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := x.DB().Exec(`INSERT INTO operations (id, client, tool, path, content_hash, state, error, created_at, updated_at)
+  VALUES ('op_1', 'c', 'create_note', 'a.md', 'h', 'uncertain', '', '2026-12-04T10:00:00Z', '2026-12-04T10:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	x.Close()
+
+	x, err := Open(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x.Close()
+	if v := schemaVersion(t, x.DB()); v != 3 {
+		t.Errorf("version = %d, want 3", v)
+	}
+	got, err := x.OperationsByState(ctx, OpUncertain)
+	if err != nil || len(got) != 1 || got[0].ID != "op_1" || got[0].BaseHash != "" {
+		t.Errorf("operations = %+v, %v", got, err)
 	}
 }

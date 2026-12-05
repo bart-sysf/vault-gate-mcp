@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
 )
@@ -84,6 +85,8 @@ type env struct {
 	x     *index.Index
 	local *fakeLocal
 	caps  *Capabilities
+	hist  *history.History
+	hdir  string
 	logs  *syncedBuffer
 	now   time.Time
 	cfg   Config
@@ -97,12 +100,19 @@ func newEnv(t *testing.T, setting string, rnd []byte) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = x.Close() })
+	hdir := t.TempDir()
+	hist, err := history.Open(hdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hist.Close() })
 	e := &env{
+		hist: hist, hdir: hdir,
 		t: t, st: storage.NewMemory(), x: x, local: &fakeLocal{x: x},
 		caps: NewCapabilities(setting), logs: &syncedBuffer{}, now: t0,
 		cfg: Config{
 			Prefix: prefix, Exclude: []string{"Templates"}, MaxNoteSize: 1024,
-			RequestTimeout: 5 * time.Second, RetentionDays: 90,
+			RequestTimeout: 5 * time.Second, RetentionDays: 90, MinimumRevisions: 10,
 		},
 	}
 	t.Cleanup(func() {
@@ -117,7 +127,7 @@ func newEnv(t *testing.T, setting string, rnd []byte) *env {
 func (e *env) open(st storage.Storage, rnd []byte) {
 	e.t.Helper()
 	d := Deps{
-		Storage: st, Index: e.x, Local: e.local, Caps: e.caps,
+		Storage: st, Index: e.x, Local: e.local, Caps: e.caps, History: e.hist,
 		Log: slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Now: func() time.Time { return e.now },
 	}

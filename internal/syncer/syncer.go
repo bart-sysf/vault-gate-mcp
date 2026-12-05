@@ -24,7 +24,7 @@ import (
 )
 
 // StampLayout names the recovery-copy folder of a poll (UTC).
-const StampLayout = "20060102T150405Z"
+const StampLayout = history.StampLayout
 
 // Config holds the synchronization settings.
 type Config struct {

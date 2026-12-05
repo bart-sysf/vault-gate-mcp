@@ -39,6 +39,8 @@ func TestUsage(t *testing.T) {
 		{"positional", []string{"serve"}, 2},
 		{"healthcheck help", []string{"healthcheck", "-h"}, 0},
 		{"healthcheck unknown flag", []string{"healthcheck", "--bogus"}, 2},
+		{"history help", []string{"history", "-h"}, 0},
+		{"history unknown flag", []string{"history", "--bogus"}, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

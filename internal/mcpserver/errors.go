@@ -2,25 +2,29 @@ package mcpserver
 
 // Error codes returned in tool errors.
 const (
-	CodeNotFound           = "NOT_FOUND"
-	CodePermissionDenied   = "PERMISSION_DENIED"
-	CodeInvalidPath        = "INVALID_PATH"
-	CodeInvalidInput       = "INVALID_INPUT"
-	CodeInvalidSearchQuery = "INVALID_SEARCH_QUERY"
-	CodeInitialSyncPending = "INITIAL_SYNC_PENDING"
-	CodeContentTooLarge    = "CONTENT_TOO_LARGE"
-	CodeInternal           = "INTERNAL_ERROR"
-	CodeAlreadyExists      = "ALREADY_EXISTS"
-	CodeRevisionConflict   = "REVISION_CONFLICT"
-	CodeOutcomeUncertain   = "OUTCOME_UNCERTAIN"
-	CodeStorageUnavailable = "STORAGE_UNAVAILABLE"
-	CodeWriteFailed        = "WRITE_FAILED"
+	CodeNotFound             = "NOT_FOUND"
+	CodePermissionDenied     = "PERMISSION_DENIED"
+	CodeInvalidPath          = "INVALID_PATH"
+	CodeInvalidInput         = "INVALID_INPUT"
+	CodeInvalidSearchQuery   = "INVALID_SEARCH_QUERY"
+	CodeInitialSyncPending   = "INITIAL_SYNC_PENDING"
+	CodeContentTooLarge      = "CONTENT_TOO_LARGE"
+	CodeInternal             = "INTERNAL_ERROR"
+	CodeAlreadyExists        = "ALREADY_EXISTS"
+	CodeRevisionConflict     = "REVISION_CONFLICT"
+	CodeOutcomeUncertain     = "OUTCOME_UNCERTAIN"
+	CodeStorageUnavailable   = "STORAGE_UNAVAILABLE"
+	CodeWriteFailed          = "WRITE_FAILED"
+	CodeNoMatch              = "NO_MATCH"
+	CodeAmbiguousMatch       = "AMBIGUOUS_MATCH"
+	CodeUnsupportedWriteMode = "UNSUPPORTED_WRITE_MODE"
 )
 
 // ToolError is a tool failure. Its text is "<CODE>: <message>". Messages
 // never contain the requested path, local paths, credentials or note content,
 // with one exception: OUTCOME_UNCERTAIN names the path that was written, so
-// the client can check it later.
+// the client can check it later. REVISION_CONFLICT names revisions, conflict
+// ids and operation ids, never paths.
 type ToolError struct {
 	Code, Message string
 }
@@ -46,4 +50,8 @@ var (
 	errExists        = toolErr(CodeAlreadyExists, "a note already exists at this path")
 	errUnavailable   = toolErr(CodeStorageUnavailable, "storage is not available for writing; nothing was written")
 	errWriteRejected = toolErr(CodeWriteFailed, "the storage rejected the write; nothing was written")
+
+	errNoMatch         = toolErr(CodeNoMatch, "old_text was not found in the note")
+	errUnsupportedMode = toolErr(CodeUnsupportedWriteMode, "the conditional write mode needs storage with conditional overwrites; nothing was written")
+	errBackupFailed    = toolErr(CodeInternal, "the backup could not be saved; nothing was written")
 )

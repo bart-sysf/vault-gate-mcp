@@ -1,8 +1,10 @@
-// Package writer creates notes in the remote vault. It never overwrites an
-// existing object: every create is conditional on the key being free, using
-// the strongest guarantee the storage offers. Each PUT attempt is journaled
-// first, so a write whose outcome is unknown is recorded as uncertain and
-// resolved after later polls instead of being guessed.
+// Package writer creates and updates notes in the remote vault. A create
+// never overwrites an existing object: it is conditional on the key being
+// free, using the strongest guarantee the storage offers. An update names the
+// revision it is based on, backs up the previous content first, and uses
+// If-Match when the storage supports conditional overwrites. Each PUT attempt
+// is journaled first, so a write whose outcome is unknown is recorded as
+// uncertain and resolved after later polls instead of being guessed.
 package writer
 
 import (
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
 	"github.com/bart-sysf/vault-gate-mcp/internal/vaultpath"
@@ -38,7 +41,9 @@ type Config struct {
 	MaxNoteSize    int64
 	RequestTimeout time.Duration
 	RetentionDays  int
-	ProbeEnabled   bool // at least one client can write
+	// MinimumRevisions is the number of backups per note pruning keeps.
+	MinimumRevisions int
+	ProbeEnabled     bool // at least one client can write
 }
 
 // Deps are the components the writer works with.
@@ -47,6 +52,7 @@ type Deps struct {
 	Index   *index.Index
 	Local   LocalApplier
 	Caps    *Capabilities
+	History *history.History
 	Log     *slog.Logger
 	Now     func() time.Time // time.Now when nil
 	Rand    io.Reader        // crypto/rand.Reader when nil
@@ -110,7 +116,7 @@ type Writer struct {
 // New creates a Writer and marks operations left pending by a previous
 // process as uncertain.
 func New(ctx context.Context, cfg Config, d Deps) (*Writer, error) {
-	if d.Storage == nil || d.Index == nil || d.Local == nil || d.Caps == nil || d.Log == nil {
+	if d.Storage == nil || d.Index == nil || d.Local == nil || d.Caps == nil || d.History == nil || d.Log == nil {
 		return nil, errors.New("writer: missing dependency")
 	}
 	if d.Now == nil {
@@ -309,7 +315,7 @@ func (w *Writer) attempt(ctx context.Context, req Request, rel string) (Result, 
 		return Result{}, failure, opID, ErrRejected
 	default:
 		var ok bool
-		if etag, ok = w.readBack(key, hash); !ok {
+		if _, etag, ok = w.readBack(key, hash); !ok {
 			w.setState(bctx, opID, index.OpUncertain, shortError(err))
 			w.d.Log.Warn("write outcome uncertain", "client", req.Client, "path", rel, "operation_id", opID, "error", err.Error())
 			return Result{}, failure, opID, &UncertainError{OperationID: opID, Path: rel}
@@ -328,16 +334,16 @@ func (w *Writer) attempt(ctx context.Context, req Request, rel string) (Result, 
 }
 
 // readBack reads key after an ambiguous PUT failure, with a fresh timeout
-// independent of the caller. It returns the ETag when the stored content has
-// the given hash.
-func (w *Writer) readBack(key, hash string) (string, bool) {
+// independent of the caller. It returns the content and ETag when the stored
+// content has the given hash.
+func (w *Writer) readBack(key, hash string) ([]byte, string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.cfg.RequestTimeout)
 	defer cancel()
 	data, info, err := w.d.Storage.Get(ctx, key, w.cfg.MaxNoteSize)
 	if err != nil || index.ContentHash(data) != hash {
-		return "", false
+		return nil, "", false
 	}
-	return info.ETag, true
+	return data, info.ETag, true
 }
 
 func (w *Writer) setState(ctx context.Context, id, state, errText string) {
@@ -375,6 +381,17 @@ func (w *Writer) AfterPoll(ctx context.Context) {
 		w.d.Caps.Resolve(ctx, w.d.Storage, w.cfg.Prefix+storage.ProbeKeySuffix, w.d.Log)
 	}
 	w.Reconcile(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	cutoff := w.d.Now().Add(-time.Duration(w.cfg.RetentionDays) * 24 * time.Hour)
+	n, err := w.d.History.PruneBackups(cutoff, w.cfg.MinimumRevisions)
+	if n > 0 {
+		w.d.Log.Info("backups pruned", "count", n)
+	}
+	if err != nil {
+		w.d.Log.Warn("backup pruning failed", "error", err.Error())
+	}
 }
 
 // Reconcile checks every uncertain operation against storage, then deletes
@@ -397,6 +414,9 @@ func (w *Writer) Reconcile(ctx context.Context) {
 			w.d.Log.Warn("journal update failed", "operation_id", op.ID, "state", state, "error", err.Error())
 			continue
 		}
+		if op.BaseHash != "" {
+			w.removePending(op.ID)
+		}
 		w.d.Log.Info("operation resolved", "operation_id", op.ID, "path", op.Path, "state", state)
 	}
 	if ctx.Err() != nil {
@@ -409,6 +429,8 @@ func (w *Writer) Reconcile(ctx context.Context) {
 }
 
 // resolve returns the new state of an uncertain operation, or "" to keep it.
+// An update (op.BaseHash set) that finds its base content is handled like an
+// absent object: not applied once the row is old enough.
 func (w *Writer) resolve(ctx context.Context, op index.Operation) (state, errText string) {
 	gctx, cancel := context.WithTimeout(ctx, w.cfg.RequestTimeout)
 	defer cancel()
@@ -416,6 +438,11 @@ func (w *Writer) resolve(ctx context.Context, op index.Operation) (state, errTex
 	switch {
 	case err == nil && index.ContentHash(data) == op.ContentHash:
 		return index.OpApplied, ""
+	case err == nil && op.BaseHash != "" && index.ContentHash(data) == op.BaseHash:
+		if w.d.Now().Sub(op.UpdatedAt) >= 2*w.cfg.RequestTimeout {
+			return index.OpNotApplied, "unchanged"
+		}
+		return "", ""
 	case err == nil, errors.Is(err, storage.ErrTooLarge):
 		return index.OpNotApplied, "different content at path"
 	case errors.Is(err, storage.ErrNotFound):

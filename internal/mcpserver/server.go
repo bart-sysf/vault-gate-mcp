@@ -56,9 +56,20 @@ func writeAnnotations() *mcp.ToolAnnotations {
 	}
 }
 
+// updateAnnotations are the hints of the update tools.
+func updateAnnotations(destructive bool) *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    false,
+		IdempotentHint:  false,
+		DestructiveHint: boolPtr(destructive),
+		OpenWorldHint:   boolPtr(false),
+	}
+}
+
 // New returns the MCP server of the client with policy p. It registers the
-// read tools that p grants, and the write tools when p may create notes and a
-// writer is given. instructions may be empty.
+// read tools that p grants, the write tools when p may create notes, and the
+// update tools when p may update notes; both need a writer. instructions may
+// be empty.
 func New(p *policy.Policy, instructions, version string, d Deps) *mcp.Server {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -77,6 +88,11 @@ func New(p *policy.Policy, instructions, version string, d Deps) *mcp.Server {
 	if p.CanCreate() && d.Writer != nil {
 		addTool(ms, s, "create_note", "Create a new note. Never overwrites: with path it fails if the note exists; otherwise the server picks a unique name from folder and title.", writeAnnotations(), s.createNote)
 		addTool(ms, s, "propose_note_update", "Propose a change to an existing note as a new proposal note; the target itself is not changed.", writeAnnotations(), s.proposeNoteUpdate)
+	}
+	if p.CanUpdate() && d.Writer != nil {
+		addTool(ms, s, "append_note", "Append text to the end of an existing note. Pass the revision you last read; fails with REVISION_CONFLICT if the note changed since.", updateAnnotations(false), s.appendNote)
+		addTool(ms, s, "edit_note", "Replace one exact occurrence of old_text with new_text in an existing note. Pass the revision you last read; old_text must match exactly once.", updateAnnotations(true), s.editNote)
+		addTool(ms, s, "replace_note", "Replace the whole content of an existing note. Pass the revision you last read; fails with REVISION_CONFLICT if the note changed since.", updateAnnotations(true), s.replaceNote)
 	}
 	return ms
 }

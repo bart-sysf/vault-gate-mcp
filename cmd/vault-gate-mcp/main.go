@@ -36,7 +36,7 @@ func main() {
 
 // run executes the command and returns its exit code: 0 on success, 1 on a
 // runtime failure, 2 on a usage or configuration error. stdout is used only
-// by --version; everything else goes to stderr.
+// by --version and the history command; everything else goes to stderr.
 func run(args []string, env func(string) (string, bool), stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
@@ -44,6 +44,8 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 			return healthcheck(args[1:], stderr)
 		case "rebuild-index":
 			return rebuildIndex(args[1:], env, stderr)
+		case "history":
+			return historyCmd(args[1:], env, stdout, stderr)
 		}
 	}
 
@@ -52,7 +54,7 @@ func run(args []string, env func(string) (string, bool), stdout, stderr io.Write
 	configPath := fs.String("config", defaultConfig, "path to the YAML configuration file")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage:\n  vault-gate-mcp [--config <path>]\n  vault-gate-mcp --version\n  vault-gate-mcp healthcheck [--url <url>]\n  vault-gate-mcp rebuild-index [--config <path>]\n\nFlags:\n")
+		fmt.Fprintf(stderr, "Usage:\n  vault-gate-mcp [--config <path>]\n  vault-gate-mcp --version\n  vault-gate-mcp healthcheck [--url <url>]\n  vault-gate-mcp rebuild-index [--config <path>]\n  vault-gate-mcp history [--config <path>] [--path <note>] [--operation <id>]\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if code, ok := parseFlags(fs, args, stderr); !ok {
