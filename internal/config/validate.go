@@ -155,6 +155,9 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	}
 	for i, c := range clients {
 		v.enum(prefix(i)+"permissions.write_mode", c.Permissions.WriteMode, "read_only", "create_only", "guarded", "conditional")
+		if cw := cfg.Storage.ConditionalWrites; c.Permissions.WriteMode == "conditional" && (cw == "none" || cw == "create") {
+			v.add(prefix(i)+"permissions.write_mode", "conditional requires storage.conditional_writes auto or full")
+		}
 	}
 	for i, c := range clients {
 		for j, tool := range c.Permissions.Tools {
