@@ -48,6 +48,7 @@ func (a *App) buildServers(version string) error {
 		Now:          time.Now,
 		PollInterval: a.cfg.Mirror.PollIntervalDuration,
 		Log:          a.log,
+		Writer:       a.writer,
 	}
 	a.servers = make(map[string]*mcp.Server, len(a.cfg.Clients))
 	a.tokens = make([]clientToken, 0, len(a.cfg.Clients))

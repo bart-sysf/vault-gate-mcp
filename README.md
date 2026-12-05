@@ -39,7 +39,7 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `storage.secret_key_env` / `_file` | string | — | exactly one required |
 | `storage.request_timeout` | duration | `30s` | 1s–5m |
 | `storage.max_retries` | int | `3` | 0–10 |
-| `storage.conditional_writes` | string | `auto` | `auto`, `none`, `create` or `full` (used from M4) |
+| `storage.conditional_writes` | string | `auto` | `auto`, `none`, `create` or `full`: the backend's conditional-write support. `auto` probes it at startup when a client can write (see [Writes](#writes)); a declared value is used as is |
 | `mirror.directory` | string | `/data/mirror` | absolute, clean path |
 | `mirror.poll_interval` | duration | `30s` | 5s–24h |
 | `mirror.download_concurrency` | int | `4` | 1–32 |
@@ -54,8 +54,8 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `clients` | list | — | at least one; names unique |
 | `clients[].name` | string | — | `a-z`, `0-9`, `_` and `-`, starting with a letter or digit, at most 63 characters |
 | `clients[].token_env` / `token_file` | string | — | exactly one required; token at least 32 bytes; no two clients may share a token |
-| `clients[].permissions.read` / `write` / `deny` | list of strings | empty | patterns as for `mirror.exclude` |
-| `clients[].permissions.write_mode` | string | `read_only` | `read_only`, `create_only`, `guarded` or `conditional` |
+| `clients[].permissions.read` / `write` / `deny` | list of strings | empty | patterns as for `mirror.exclude`; `write` names where the client may create notes |
+| `clients[].permissions.write_mode` | string | `read_only` | `read_only`, `create_only`, `guarded` or `conditional`; any mode but `read_only`, together with `write` patterns, gives the client the write tools. For now `guarded` and `conditional` act like `create_only` |
 | `clients[].permissions.tools` | list of strings | empty (all tools) | known tool names (see [Tools](#tools)); names of tools from later milestones are accepted and have no effect yet |
 | `logging.level` | string | `info` | `debug`, `info`, `warn` or `error` |
 | `logging.format` | string | `json` | `json` or `text` |
@@ -93,11 +93,13 @@ With `read: ["**"]` and `deny: ["Private", "Templates/**"]`:
 
 With `read: ["Inbox/**"]`, `InboxBackup/b.md` is not readable.
 
-`permissions.tools` limits the tools a client sees: empty grants every tool, otherwise exactly the named ones. A tool that isn't granted is absent from `tools/list` and can't be called. `permissions.write` and `write_mode` have no effect yet, because no write tools exist.
+`permissions.tools` limits the tools a client sees: empty grants every tool, otherwise exactly the named ones. A tool that isn't granted is absent from `tools/list` and can't be called.
+
+A client gets the write tools (`create_note`, `propose_note_update`) when its `write_mode` is not `read_only` and its `write` list is non-empty; `tools` can still narrow them. It may create a note where the path matches a `write` pattern and no `deny` pattern. `create_note` with an exact `path` also needs read permission on that path, so `ALREADY_EXISTS` never reveals a note the client can't read. See [Writes](#writes).
 
 ## Tools
 
-All tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
+The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). The write tools, registered only for clients that may write (see [Permissions](#permissions)), create new notes and never change existing ones (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`, `openWorldHint: false`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
 
 | Tool | Inputs | Returns |
 |---|---|---|
@@ -107,6 +109,8 @@ All tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destruct
 | `read_notes` | `paths` (1–20 distinct) | `notes`: per path, in input order, a `note` or an `error` (`code`, `message`); at most 4 MiB of content in total, later notes get `CONTENT_TOO_LARGE`; `stale` |
 | `search_notes` | `query` (see [Search syntax](#search-syntax)), `folder`, `in` (`all` or `title`, default `all`), `limit` (1–50, default 10) | `results` (`path`, `title`, `snippet` with matches in `[`…`]`, `revision`) best match first, `stale` |
 | `get_vault_status` | none | `initial_sync_complete`, `last_success_at`, `storage_reachable`, `stale`, `accessible_notes` (notes this client can read) |
+| `create_note` | `content`; either `path` (an exact note path that must not exist yet) or `folder` (default the root) and `title` (at most 1024 bytes) | `path`, `title`, `revision`, `size_bytes`, `atomic_create`, `operation_id` |
+| `propose_note_update` | `target_path`, `target_revision` (the revision you read), `changes` (free-form Markdown), `reason` (at most 1000 bytes), `folder` (writable, empty for the root) | as `create_note`, for the new proposal note; the target is not changed |
 
 Paths are vault-relative, such as `Projects/Plan.md`; folders have no trailing `/`. Every list in an output is an array, `[]` when empty.
 
@@ -129,18 +133,34 @@ Anything else returns `INVALID_SEARCH_QUERY` with the reason.
 
 ## Errors
 
-A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>: <message>`. Messages never contain the requested path, note content or server details.
+A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>: <message>`. Messages never contain the requested path, note content or server details, except `OUTCOME_UNCERTAIN`, which names the path that was written.
 
 | Code | Meaning |
 |---|---|
-| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. |
-| `PERMISSION_DENIED` | The client may not read this path. Decided from the path alone, so it never reveals whether a note exists. |
+| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror, below an existing note, or that is already a folder of notes. |
+| `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
-| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, or an invalid `cursor`. |
+| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`). |
 | `INVALID_SEARCH_QUERY` | The query breaks the [search syntax](#search-syntax). |
 | `INITIAL_SYNC_PENDING` | The vault hasn't been synchronized yet. |
-| `CONTENT_TOO_LARGE` | A `read_notes` item didn't fit in the response size limit; read it separately. |
+| `CONTENT_TOO_LARGE` | A `read_notes` item didn't fit in the response size limit; read it separately. Or the content to write exceeds `mirror.max_note_size_bytes`. |
+| `ALREADY_EXISTS` | A note already exists at the exact `path` given to `create_note`. Nothing was written. |
+| `REVISION_CONFLICT` | `target_revision` isn't the target's current revision, which the message gives. Read the note again. |
+| `STORAGE_UNAVAILABLE` | Storage can't be written now: the conditional-write probe hasn't succeeded yet, or the existence check failed. Nothing was written. |
+| `WRITE_FAILED` | Storage rejected the write. Nothing was written. |
+| `OUTCOME_UNCERTAIN` | The write may or may not have been applied, for example after a timeout. The message names the operation and the path. Don't retry; check the path with `read_note` or `list_notes` after the next sync. |
 | `INTERNAL_ERROR` | An unexpected local error; details are in the server log. |
+
+## Writes
+
+The write tools only create notes; they never overwrite or delete an existing note. Changing existing notes comes in M5.
+
+- **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Garage configuration 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
+- **Proposals.** `propose_note_update` checks that the target is readable and still at `target_revision`, then creates `<folder>/Proposal <target title> <8 hex>.md` with frontmatter (`vault_gate_proposal: true`, `target`, `target_revision`, `reason`, `client`, `created_at`), a link to the target, the reason and the changes. The target isn't changed.
+- **Visible at once.** A created note is in the mirror and the index before the tool returns, so `read_note` finds it right away.
+- **Atomic creates.** With `storage.conditional_writes` `create` or `full`, a write is a single `PUT` with `If-None-Match: *`, so it can't replace an object created at the same moment (`atomic_create: true`). With `none`, the server checks with `HEAD` and then writes (`atomic_create: false`): an object created by someone else between those two requests can be overwritten. Creates within one server are serialized, so the server never races with itself.
+- **The probe.** With `auto` and at least one client that can write, the server probes the backend in the background at startup, and again after each poll until a probe succeeds. Write tools return `STORAGE_UNAVAILABLE` until then. The probe writes a marker object at `<storage.prefix>.vault-gate-mcp/conditional-probe`, which is never deleted and never mirrored. It logs `conditional writes detected` with the result. Declare the value to skip the probe.
+- **Journal and uncertain outcomes.** Every write attempt is recorded in the index before its `PUT` and is never retried automatically. When a `PUT` gets no clear answer, the server reads the object back once. If the outcome is still unknown, the tool returns `OUTCOME_UNCERTAIN` with the operation id and path, and the server checks the path again after every poll, logging `operation resolved` once it knows. Resolved entries are kept for `history.retention_days`.
 
 ## Exclusions
 
@@ -180,7 +200,7 @@ Paths that are not valid UTF-8, contain `\` or control characters, have an empty
 
 ## Synchronization
 
-The server only reads from storage. At startup it indexes the existing mirror without contacting storage, then polls: immediately, and `mirror.poll_interval` after each poll ends. A poll lists every object under the prefix first. If the listing fails, nothing changes locally and the poll is retried on schedule; the mirror and index stay readable. New and changed notes (by ETag, `LastModified` or size) are downloaded with at most `mirror.download_concurrency` requests at a time and written atomically. Unchanged notes cost no download. A note that fails to download keeps its previous local copy.
+Synchronization only reads from storage; the write tools are the only writers (see [Writes](#writes)). At startup it indexes the existing mirror without contacting storage, then polls: immediately, and `mirror.poll_interval` after each poll ends. A poll lists every object under the prefix first. If the listing fails, nothing changes locally and the poll is retried on schedule; the mirror and index stay readable. New and changed notes (by ETag, `LastModified` or size) are downloaded with at most `mirror.download_concurrency` requests at a time and written atomically. Unchanged notes cost no download. A note that fails to download keeps its previous local copy.
 
 Every poll logs `sync completed` (info) with its counts, or `sync failed` (warn) with the reason.
 

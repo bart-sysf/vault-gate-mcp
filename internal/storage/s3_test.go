@@ -375,3 +375,89 @@ func TestS3ListRejectsBrokenPagination(t *testing.T) {
 		})
 	}
 }
+
+func TestS3PutSingleAttempt(t *testing.T) {
+	rec := &recorder{handle: func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `<Error><Code>InternalError</Code><Message>boom</Message></Error>`)
+	}}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := newTestS3(t, srv.URL, func(c *config.Storage) { c.MaxRetries = 3 })
+
+	_, err := s.Put(context.Background(), "vault/a.md", []byte("hello"), PutOptions{})
+	if err == nil {
+		t.Fatal("Put succeeded, want an error")
+	}
+	var se *StatusError
+	if !errors.As(err, &se) || se.Code != http.StatusInternalServerError {
+		t.Errorf("err = %v, want StatusError{500}", err)
+	}
+	if n := rec.count(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+func TestS3PutConditionalHeaders(t *testing.T) {
+	rec := &recorder{handle: func(w http.ResponseWriter, _ *http.Request, _ int) { w.Header().Set("ETag", `"e2"`) }}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := newTestS3(t, srv.URL, nil)
+	ctx := context.Background()
+
+	for _, opts := range []PutOptions{{IfNoneMatch: true}, {IfMatch: `"e1"`}, {}} {
+		if _, err := s.Put(ctx, "vault/a.md", []byte("x"), opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := rec.headers
+	if got := h[0].Get("If-None-Match"); got != "*" || h[0].Get("If-Match") != "" {
+		t.Errorf("first: If-None-Match = %q, If-Match = %q", got, h[0].Get("If-Match"))
+	}
+	if got := h[1].Get("If-Match"); got != `"e1"` || h[1].Get("If-None-Match") != "" {
+		t.Errorf("second: If-Match = %q, If-None-Match = %q", got, h[1].Get("If-None-Match"))
+	}
+	if h[2].Get("If-Match") != "" || h[2].Get("If-None-Match") != "" {
+		t.Errorf("third: unexpected condition headers %v", h[2])
+	}
+}
+
+func TestS3PutErrorMapping(t *testing.T) {
+	cases := []struct {
+		status int
+		code   string
+		check  func(error) bool
+	}{
+		{http.StatusPreconditionFailed, "PreconditionFailed", func(err error) bool { return errors.Is(err, ErrPreconditionFailed) }},
+		{http.StatusConflict, "ConditionalRequestConflict", func(err error) bool { return errors.Is(err, ErrConditionalConflict) }},
+		{http.StatusNotFound, "NoSuchBucket", func(err error) bool { return errors.Is(err, ErrNotFound) }},
+		{http.StatusForbidden, "AccessDenied", func(err error) bool {
+			var se *StatusError
+			return errors.As(err, &se) && se.Code == http.StatusForbidden
+		}},
+		{http.StatusServiceUnavailable, "SlowDown", func(err error) bool {
+			var se *StatusError
+			return errors.As(err, &se) && se.Code == http.StatusServiceUnavailable
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			rec := &recorder{handle: func(w http.ResponseWriter, _ *http.Request, _ int) {
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprintf(w, `<Error><Code>%s</Code><Message>m</Message></Error>`, tc.code)
+			}}
+			srv := httptest.NewServer(rec)
+			defer srv.Close()
+			s := newTestS3(t, srv.URL, func(c *config.Storage) { c.MaxRetries = 3 })
+			_, err := s.Put(context.Background(), "vault/a.md", []byte("x"), PutOptions{IfNoneMatch: true})
+			if !tc.check(err) {
+				t.Errorf("err = %v", err)
+			}
+			if n := rec.count(); n != 1 {
+				t.Errorf("requests = %d, want 1", n)
+			}
+		})
+	}
+}

@@ -165,3 +165,24 @@ func TestIntegrationS3Contract(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationProbe(t *testing.T) {
+	cfg, prefix := integrationStorage(t)
+	ctx := context.Background()
+	s, err := NewS3(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := prefix + ProbeKeySuffix
+	got, err := Probe(ctx, s, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The compatibility target ignores write conditions.
+	if got != CapNone {
+		t.Errorf("Probe = %q, want %q", got, CapNone)
+	}
+	if _, err := s.Head(ctx, key); err != nil {
+		t.Errorf("Head of the marker: %v", err)
+	}
+}

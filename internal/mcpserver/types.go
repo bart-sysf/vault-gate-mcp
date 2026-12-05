@@ -122,3 +122,30 @@ type StatusOut struct {
 	Stale               bool   `json:"stale"`
 	AccessibleNotes     int    `json:"accessible_notes"`
 }
+
+// CreateNoteIn is the input of create_note.
+type CreateNoteIn struct {
+	Path    string `json:"path,omitempty" jsonschema:"exact vault-relative path of a note that must not exist yet, for example Projects/Garage.md; omit to generate a name from folder and title"`
+	Folder  string `json:"folder,omitempty" jsonschema:"folder for a generated name, empty for the vault root"`
+	Title   string `json:"title,omitempty" jsonschema:"title for a generated name; the server appends a unique suffix"`
+	Content string `json:"content" jsonschema:"Markdown content of the new note"`
+}
+
+// ProposeNoteUpdateIn is the input of propose_note_update.
+type ProposeNoteUpdateIn struct {
+	TargetPath     string `json:"target_path" jsonschema:"note the proposal is about"`
+	TargetRevision string `json:"target_revision" jsonschema:"revision of the target you based the proposal on"`
+	Changes        string `json:"changes" jsonschema:"proposed changes, free-form Markdown"`
+	Reason         string `json:"reason" jsonschema:"why the change is proposed, at most 1000 bytes"`
+	Folder         string `json:"folder" jsonschema:"writable folder for the proposal note, empty for the vault root"`
+}
+
+// WriteOut is the output of the write tools.
+type WriteOut struct {
+	Path         string `json:"path"`
+	Title        string `json:"title"`
+	Revision     string `json:"revision"`
+	SizeBytes    int64  `json:"size_bytes"`
+	AtomicCreate bool   `json:"atomic_create"`
+	OperationID  string `json:"operation_id"`
+}

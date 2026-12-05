@@ -23,6 +23,9 @@ type Memory struct {
 	blocked  map[string]chan struct{}
 	gets     int
 	calls    []string
+	cond     Capability
+	putErr   error
+	putApply bool
 }
 
 type memObject struct {
@@ -41,7 +44,24 @@ func NewMemory() *Memory {
 		pageSize: defaultPageSize,
 		getErr:   map[string]error{},
 		blocked:  map[string]chan struct{}{},
+		cond:     CapFull,
 	}
+}
+
+// SetConditionalSupport sets which Put conditions Memory honors (default
+// CapFull). CapNone ignores both, CapCreate honors only IfNoneMatch.
+func (m *Memory) SetConditionalSupport(c Capability) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cond = c
+}
+
+// FailNextPut makes the next Put return err. With applied, that Put stores
+// the object first, which simulates a lost response.
+func (m *Memory) FailNextPut(err error, applied bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putErr, m.putApply = err, applied
 }
 
 func memETag(data []byte) string {
@@ -217,6 +237,20 @@ func (m *Memory) Put(ctx context.Context, key string, data []byte, opts PutOptio
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "Put")
+	failErr, failApply := m.putErr, m.putApply
+	m.putErr, m.putApply = nil, false
+	if failErr != nil && !failApply {
+		return "", fmt.Errorf("storage: put %q: %w", key, failErr)
+	}
+	existing, exists := m.objects[key]
+	if failErr == nil {
+		if opts.IfNoneMatch && m.cond != CapNone && exists {
+			return "", fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
+		}
+		if opts.IfMatch != "" && m.cond == CapFull && (!exists || existing.etag != opts.IfMatch) {
+			return "", fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
+		}
+	}
 	o := memObject{
 		data:         slices.Clone(data),
 		etag:         memETag(data),
@@ -225,6 +259,9 @@ func (m *Memory) Put(ctx context.Context, key string, data []byte, opts PutOptio
 		metadata:     maps.Clone(opts.Metadata),
 	}
 	m.objects[key] = o
+	if failErr != nil {
+		return "", fmt.Errorf("storage: put %q: %w", key, failErr)
+	}
 	return o.etag, nil
 }
 

@@ -12,7 +12,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 | M1 | Skeleton | Configured container starts and reports healthy | Done |
 | M2 | Mirror and index | Vault mirrored and searchable locally, without changing remote objects | Done |
 | M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Done |
-| M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Planned |
+| M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Done |
 | M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Planned |
 | M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Planned |
 | M7 | Hardening and release | Definition of done met; ready to publish as open source | Planned |
@@ -55,6 +55,7 @@ This is the first milestone worth deploying.
 - Content revisions (`sha256:` of the exact content) on every read.
 - `create_only` write mode: server-generated, collision-resistant filenames and an existence check before upload, documented as non-atomic unless the backend supports conditional creates.
 - `create_note` and `propose_note_update`.
+- `create_note` with an exact `path`: creates that note only if nothing exists there, otherwise `ALREADY_EXISTS`; needs read and write permission on the path.
 - Conditional-write capability probe (`storage.conditional_writes: auto`), see compatibility notes.
 - Operation journal with reconciliation after ambiguous failures and the `OUTCOME_UNCERTAIN` error.
 
