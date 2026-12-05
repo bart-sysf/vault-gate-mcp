@@ -32,6 +32,12 @@ func (h *History) SaveRemoved(stamp, p string, data []byte) error {
 	if !fs.ValidPath(p) || !fs.ValidPath(stamp) || path.Dir(name) == "." {
 		return fmt.Errorf("history: invalid path %q", name)
 	}
+	return h.write(name, data)
+}
+
+// write stores data at name with directories 0700 and the file 0600, synced
+// to disk.
+func (h *History) write(name string, data []byte) error {
 	if err := h.root.MkdirAll(path.Dir(name), 0o700); err != nil {
 		return fmt.Errorf("history: save %q: %w", name, err)
 	}
