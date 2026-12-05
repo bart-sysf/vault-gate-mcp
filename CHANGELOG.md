@@ -1,3 +1,13 @@
+## [1.3.1](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.3.0...v1.3.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* bound /mcp body reads, idle connections, header size and per-client concurrency ([c603b84](https://github.com/bart-sysf/vault-gate-mcp/commit/c603b84084b4c03adb4ab999a57f7e2562106420))
+* bound how long a rejected /mcp request can hold its connection ([c6e5594](https://github.com/bart-sysf/vault-gate-mcp/commit/c6e5594ad901d245f064ee10a3bce76959835fde))
+* match deny patterns after case folding and NFC normalization ([430adcf](https://github.com/bart-sysf/vault-gate-mcp/commit/430adcfca6740478d25d6c3047ccc766286534cb))
+* read /mcp bodies only after authentication and the concurrency slot ([afc2ce7](https://github.com/bart-sysf/vault-gate-mcp/commit/afc2ce7df3a57d22c4b1d955e7b3438387564a88))
+
 # [1.3.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.2.0...v1.3.0) (2026-12-05)
 
 
