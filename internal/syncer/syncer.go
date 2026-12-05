@@ -1,5 +1,6 @@
 // Package syncer mirrors the eligible notes of the remote vault to local disk
-// and keeps the index in step with them. It never changes remote objects.
+// and keeps the index in step with them. It never changes remote objects;
+// ApplyLocal records a write that the writer made.
 package syncer
 
 import (
@@ -51,7 +52,9 @@ type Syncer struct {
 	cfg   Config
 	d     Deps
 	ready atomic.Bool
-	mu    sync.Mutex // serializes Poll and Reconcile
+	mu    sync.Mutex // serializes Poll, Reconcile and ApplyLocal
+
+	afterPoll func(context.Context)
 }
 
 // ReconcileResult counts what Reconcile did.
@@ -98,12 +101,47 @@ func New(ctx context.Context, cfg Config, d Deps) (*Syncer, error) {
 // Ready reports whether an initial synchronization has ever completed.
 func (s *Syncer) Ready() bool { return s.ready.Load() }
 
-// Run polls immediately, then waits PollInterval after each poll ends. It
-// returns when ctx is done, after the running poll has stopped.
+// SetAfterPoll sets a hook that Run calls after every poll. Call it before
+// Run.
+func (s *Syncer) SetAfterPoll(fn func(context.Context)) { s.afterPoll = fn }
+
+// ApplyLocal writes data to the mirror and indexes it as synced with the
+// given remote ETag, after the writer stored it at rel. It waits for a
+// running poll. The remote last-modified time stays unknown, so the next poll
+// fetches the object once and, finding the same content, only updates the
+// remote metadata.
+func (s *Syncer) ApplyLocal(ctx context.Context, rel string, data []byte, etag string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.d.Mirror.Write(rel, data); err != nil {
+		return fmt.Errorf("syncer: apply %q: %w", rel, err)
+	}
+	n := index.Note{
+		Path:               rel,
+		ContentHash:        index.ContentHash(data),
+		SizeBytes:          int64(len(data)),
+		RemoteETag:         etag,
+		RemoteLastModified: "",
+		RemoteSize:         int64(len(data)),
+		IndexedAt:          s.d.Now(),
+		SyncState:          index.StateSynced,
+	}
+	if err := s.d.Index.UpsertNote(ctx, n, string(data)); err != nil {
+		return fmt.Errorf("syncer: apply %q: %w", rel, err)
+	}
+	return nil
+}
+
+// Run polls immediately, then waits PollInterval after each poll ends. After
+// every poll it calls the SetAfterPoll hook. It returns when ctx is done,
+// after the running poll has stopped.
 func (s *Syncer) Run(ctx context.Context) {
 	for {
 		if _, err := s.Poll(ctx); err != nil && ctx.Err() == nil {
 			s.d.Log.Warn("sync failed", "error", err.Error())
+		}
+		if s.afterPoll != nil && ctx.Err() == nil {
+			s.afterPoll(ctx)
 		}
 		t := time.NewTimer(s.cfg.PollInterval)
 		select {
