@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 	"time"
@@ -54,5 +55,47 @@ func TestMemoryMetaAndHook(t *testing.T) {
 	data, _, _ := m.Get(ctx, "a.md", 100)
 	if string(data) != "mine" {
 		t.Errorf("data = %q, want mine (the hook runs once)", data)
+	}
+}
+
+func TestMemoryOffline(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory()
+	m.Set("a.md", []byte("a"), time.Now())
+	down := errors.New("connection refused")
+	m.SetOffline(down)
+
+	ops := map[string]func() error{
+		"list": func() error { return m.List(ctx, "", func(Object) error { return nil }) },
+		"get":  func() error { _, _, err := m.Get(ctx, "a.md", 100); return err },
+		"head": func() error { _, err := m.Head(ctx, "a.md"); return err },
+		"put":  func() error { _, err := m.Put(ctx, "b.md", []byte("b"), PutOptions{}); return err },
+	}
+	for name, op := range ops {
+		if err := op(); !errors.Is(err, down) {
+			t.Errorf("%s while offline: %v, want %v", name, err, down)
+		}
+	}
+	m.SetOffline(nil)
+	if _, err := m.Head(ctx, "b.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("offline put stored an object: %v", err)
+	}
+	for name, op := range ops {
+		if err := op(); err != nil {
+			t.Errorf("%s after SetOffline(nil): %v", name, err)
+		}
+	}
+
+	reset := errors.New("connection reset")
+	m.OfflineAfterNextPut(reset)
+	if _, err := m.Put(ctx, "c.md", []byte("c"), PutOptions{}); !errors.Is(err, reset) {
+		t.Errorf("put = %v, want %v", err, reset)
+	}
+	if _, _, err := m.Get(ctx, "c.md", 100); !errors.Is(err, reset) {
+		t.Errorf("get after OfflineAfterNextPut = %v, want %v", err, reset)
+	}
+	m.SetOffline(nil)
+	if data, _, err := m.Get(ctx, "c.md", 100); err != nil || string(data) != "c" {
+		t.Errorf("get after recovery = %q, %v", data, err)
 	}
 }

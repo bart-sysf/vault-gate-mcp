@@ -160,3 +160,7 @@ func hasBackslashOrControl(s string) bool {
 	}
 	return false
 }
+
+// Fold returns the form used for fail-closed deny matching: lowercased, then
+// NFC-normalized.
+func Fold(s string) string { return s } // TODO: stub

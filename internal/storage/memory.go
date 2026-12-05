@@ -106,6 +106,15 @@ func (m *Memory) OnNextPut(fn func()) {
 	m.putHook = fn
 }
 
+// SetOffline makes every List, Get, Head and Put fail with err, without
+// effect, until SetOffline(nil).
+func (m *Memory) SetOffline(err error) {} // TODO: stub
+
+// OfflineAfterNextPut makes the next Put store its object and then fail with
+// err, and leaves Memory offline with err afterwards, as if the connection
+// dropped after the request reached the storage.
+func (m *Memory) OfflineAfterNextPut(err error) {} // TODO: stub
+
 // Delete removes key.
 func (m *Memory) Delete(key string) {
 	m.mu.Lock()
