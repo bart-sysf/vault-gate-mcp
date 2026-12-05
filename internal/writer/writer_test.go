@@ -347,6 +347,21 @@ func TestCreateAncestorNote(t *testing.T) {
 	}
 }
 
+func TestCreateFolderPath(t *testing.T) {
+	e := newEnv(t, "full", nil)
+	e.index("Projects/Garage.md/x.md", "note")
+	_, err := e.create(Request{Path: "Projects/Garage.md", Content: []byte(marker)})
+	wantErr(t, err, ErrExcluded, "Projects/Garage.md")
+	if len(e.st.Calls()) != 0 {
+		t.Errorf("calls = %v", e.st.Calls())
+	}
+	// A sibling that only shares the name prefix is fine.
+	e.index("Projects/Garage.mdx/y.md", "note")
+	if _, err := e.create(Request{Path: "Projects/Garage2.md", Content: []byte(marker)}); err != nil {
+		t.Errorf("unrelated path: %v", err)
+	}
+}
+
 func TestCreateEmptyInput(t *testing.T) {
 	e := newEnv(t, "full", exampleRand)
 	res, err := e.create(Request{Base: CleanTitle(""), Content: nil})

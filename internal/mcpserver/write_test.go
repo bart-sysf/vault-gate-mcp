@@ -158,6 +158,7 @@ func TestCreateNoteTool(t *testing.T) {
 func TestCreateNoteErrors(t *testing.T) {
 	e := newEnv(t)
 	st := e.withWriter("full", nil)
+	e.put("Inbox/dir.md/n.md", "note\n")
 	// Write Inbox and Templates (excluded from the mirror), read everything.
 	cs := e.session(policy.New(config.Client{Name: "agent", Permissions: config.Permissions{
 		Read: []string{"**"}, Write: []string{"Inbox", "Templates"}, WriteMode: "create_only",
@@ -190,6 +191,7 @@ func TestCreateNoteErrors(t *testing.T) {
 		// (b) exclusion, before size.
 		{c(map[string]any{"folder": "Templates", "content": big}), "INVALID_PATH: notes cannot be created at this path"},
 		{c(map[string]any{"folder": "Inbox/a.md"}), "INVALID_PATH: notes cannot be created at this path"},
+		{c(map[string]any{"path": "Inbox/dir.md"}), "INVALID_PATH: notes cannot be created at this path"},
 		// (c) size, before existence.
 		{c(map[string]any{"path": "Inbox/a.md", "content": big}), "CONTENT_TOO_LARGE: content exceeds the maximum note size"},
 		// (d) existence.

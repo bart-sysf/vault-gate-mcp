@@ -137,7 +137,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 | Code | Meaning |
 |---|---|
-| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror or below an existing note. |
+| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror, below an existing note, or that is already a folder of notes. |
 | `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
 | `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`). |

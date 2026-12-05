@@ -210,8 +210,8 @@ func (w *Writer) put(ctx context.Context, req Request, rel string, generated boo
 	}
 }
 
-// check runs the steps before storage: permission, eligibility, size, and an
-// index row at rel.
+// check runs the steps before storage: permission, eligibility (including
+// notes at an ancestor folder or below rel), size, and an index row at rel.
 func (w *Writer) check(ctx context.Context, req Request, rel string) error {
 	if req.CanWrite == nil || !req.CanWrite(rel) {
 		return ErrDenied
@@ -230,6 +230,17 @@ func (w *Writer) check(ctx context.Context, req Request, rel string) error {
 		case !errors.Is(err, index.ErrNotFound):
 			return err
 		}
+	}
+	// Notes below rel make it a folder, where no note can be created.
+	folder := false
+	if err := w.d.Index.EachNote(ctx, "", rel, true, func(index.Note) bool {
+		folder = true
+		return false
+	}); err != nil {
+		return err
+	}
+	if folder {
+		return ErrExcluded
 	}
 	if int64(len(req.Content)) > w.cfg.MaxNoteSize {
 		return ErrTooLarge
