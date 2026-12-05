@@ -57,3 +57,34 @@ func TestGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestCanWrite(t *testing.T) {
+	p := New(config.Client{Permissions: config.Permissions{
+		Write: []string{"Inbox"}, Deny: []string{"Inbox/Private"}, WriteMode: "create_only",
+	}})
+	for path, want := range map[string]bool{
+		"Inbox/a.md":         true,
+		"Inbox/Private/x.md": false,
+		"Notes/a.md":         false,
+	} {
+		if got := p.CanWrite(path); got != want {
+			t.Errorf("CanWrite(%q) = %v, want %v", path, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		mode  string
+		write []string
+		want  bool
+	}{
+		{"read_only", []string{"Inbox"}, false},
+		{"create_only", nil, false},
+		{"create_only", []string{"Inbox"}, true},
+		{"guarded", []string{"Inbox"}, true},
+		{"conditional", []string{"Inbox"}, true},
+	} {
+		p := New(config.Client{Permissions: config.Permissions{Write: tc.write, WriteMode: tc.mode}})
+		if got := p.CanCreate(); got != tc.want {
+			t.Errorf("CanCreate(%s, %v) = %v, want %v", tc.mode, tc.write, got, tc.want)
+		}
+	}
+}

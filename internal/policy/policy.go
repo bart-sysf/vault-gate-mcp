@@ -1,5 +1,5 @@
 // Package policy decides what one MCP client may read and which tools it may
-// call. Every check is made note by note; there is no folder-level shortcut.
+// call, and where it may create notes. Every check is made note by note; there is no folder-level shortcut.
 package policy
 
 import (
@@ -7,20 +7,24 @@ import (
 	"github.com/bart-sysf/vault-gate-mcp/internal/vaultpath"
 )
 
-// Policy is the read permission and tool allowlist of one client.
+// Policy is the read and write permission and tool allowlist of one client.
 type Policy struct {
-	client string
-	read   []string
-	deny   []string
-	tools  map[string]bool // nil grants every tool
+	client    string
+	read      []string
+	write     []string
+	deny      []string
+	writeMode string
+	tools     map[string]bool // nil grants every tool
 }
 
 // New builds the policy of client c.
 func New(c config.Client) *Policy {
 	p := &Policy{
-		client: c.Name,
-		read:   append([]string(nil), c.Permissions.Read...),
-		deny:   append([]string(nil), c.Permissions.Deny...),
+		client:    c.Name,
+		read:      append([]string(nil), c.Permissions.Read...),
+		write:     append([]string(nil), c.Permissions.Write...),
+		deny:      append([]string(nil), c.Permissions.Deny...),
+		writeMode: c.Permissions.WriteMode,
 	}
 	if len(c.Permissions.Tools) > 0 {
 		p.tools = make(map[string]bool, len(c.Permissions.Tools))
@@ -45,4 +49,16 @@ func (p *Policy) CanRead(path string) bool {
 // every tool.
 func (p *Policy) Grants(tool string) bool {
 	return p.tools == nil || p.tools[tool]
+}
+
+// CanWrite reports whether the client may write the vault path: it matches
+// at least one write pattern and no deny pattern.
+func (p *Policy) CanWrite(path string) bool {
+	return vaultpath.MatchAny(p.write, path) && !vaultpath.MatchAny(p.deny, path)
+}
+
+// CanCreate reports whether the client gets the write tools: its write mode
+// is not read_only and it has write patterns.
+func (p *Policy) CanCreate() bool {
+	return p.writeMode != "" && p.writeMode != "read_only" && len(p.write) > 0
 }
