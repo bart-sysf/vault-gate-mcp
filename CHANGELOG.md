@@ -1,3 +1,19 @@
+# [1.3.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.2.0...v1.3.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* count YAML keys toward the frontmatter cap and split tags on any whitespace ([82b571a](https://github.com/bart-sysf/vault-gate-mcp/commit/82b571ab429df6d30666a0e9f85fa045733b410a))
+
+
+### Features
+
+* add the Obsidian metadata parser ([9cdffd2](https://github.com/bart-sysf/vault-gate-mcp/commit/9cdffd223c80000c3d56eba941a8635e80ad552d))
+* add the Obsidian metadata tools and tag filter for search ([6409f94](https://github.com/bart-sysf/vault-gate-mcp/commit/6409f940970ee28bb5d3aee041fe402a1f9053ea))
+* cover metadata tools and the metadata upgrade end to end ([482923b](https://github.com/bart-sysf/vault-gate-mcp/commit/482923b72493322ff54e06ac0c7083f446bf579d))
+* re-extract outdated note metadata during Reconcile ([ccfae0c](https://github.com/bart-sysf/vault-gate-mcp/commit/ccfae0c0ed04b7763ba9108009a19c52c911d5c3))
+* store note metadata in the index with migration 0004 ([5b2f1ab](https://github.com/bart-sysf/vault-gate-mcp/commit/5b2f1ab7bdf45a74833668c626ff3447bff64bc8))
+
 # [1.2.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.1.0...v1.2.0) (2026-12-05)
 
 
