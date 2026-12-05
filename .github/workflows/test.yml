@@ -66,6 +66,9 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   integration:
     if: github.actor != 'dependabot[bot]'
     name: Integration
@@ -126,7 +129,7 @@ jobs:
           VAULT_GATE_TEST_S3_ENDPOINT: http://127.0.0.1:3900
           VAULT_GATE_TEST_S3_REGION: garage
           VAULT_GATE_TEST_S3_BUCKET: vault-gate-test
-        run: go test -race -count=1 -v -run Integration ./internal/storage ./internal/syncer
+        run: go test -race -count=1 -v -run Integration ./internal/storage ./internal/syncer ./internal/app
 
       - name: Show server logs
         if: failure()
