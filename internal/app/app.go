@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,8 +22,10 @@ import (
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
 	"github.com/bart-sysf/vault-gate-mcp/internal/mirror"
+	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
 	"github.com/bart-sysf/vault-gate-mcp/internal/syncer"
+	"github.com/bart-sysf/vault-gate-mcp/internal/writer"
 )
 
 // ShutdownTimeout bounds how long in-flight requests may run after a stop
@@ -38,6 +42,10 @@ type App struct {
 	log             *slog.Logger
 	local           *local
 	syncer          *syncer.Syncer
+	st              storage.Storage
+	writer          *writer.Writer
+	caps            *writer.Capabilities
+	probe           bool // at least one client can write
 	handler         http.Handler
 	shutdownTimeout time.Duration
 	syncDone        chan struct{}
@@ -173,11 +181,35 @@ func build(cfg *config.Config, log *slog.Logger, version string, newStorage func
 		_ = lc.close()
 		return nil, err
 	}
+	probe := anyWriter(cfg)
+	caps := writer.NewCapabilities(cfg.Storage.ConditionalWrites)
+	w, err := writer.New(ctx, writer.Config{
+		Prefix:         cfg.Storage.Prefix,
+		Exclude:        cfg.Mirror.Exclude,
+		MaxNoteSize:    int64(cfg.Mirror.MaxNoteSizeBytes),
+		RequestTimeout: cfg.Storage.RequestTimeoutDuration,
+		RetentionDays:  cfg.History.RetentionDays,
+		ProbeEnabled:   probe,
+	}, writer.Deps{
+		Storage: st, Index: lc.idx, Local: s, Caps: caps, Log: log, Now: time.Now, Rand: rand.Reader,
+	})
+	if err != nil {
+		_ = lc.close()
+		return nil, err
+	}
+	s.SetAfterPoll(w.AfterPoll)
+	if c, known := caps.Get(); known && probe {
+		log.Info("conditional writes configured", "capability", string(c))
+	}
 	a := &App{
 		cfg:             cfg,
 		log:             log,
 		local:           lc,
 		syncer:          s,
+		st:              st,
+		writer:          w,
+		caps:            caps,
+		probe:           probe,
 		shutdownTimeout: ShutdownTimeout,
 	}
 	if err := a.buildServers(version); err != nil {
@@ -186,6 +218,17 @@ func build(cfg *config.Config, log *slog.Logger, version string, newStorage func
 	}
 	a.handler = a.buildHandler()
 	return a, nil
+}
+
+// anyWriter reports whether at least one client gets the write tools by its
+// write mode and write patterns.
+func anyWriter(cfg *config.Config) bool {
+	for _, c := range cfg.Clients {
+		if policy.New(c).CanCreate() {
+			return true
+		}
+	}
+	return false
 }
 
 // SetStdio makes Serve run the stdio transport over r and w instead of
@@ -267,8 +310,17 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		}()
 	}
 
+	// The probe goroutine is waited for after the sync context is cancelled
+	// (deferred calls run in reverse order).
+	var probes sync.WaitGroup
+	defer probes.Wait()
 	syncCtx, stopSync := context.WithCancel(ctx)
 	defer stopSync()
+	if _, known := a.caps.Get(); a.probe && !known {
+		probes.Go(func() {
+			a.caps.Resolve(syncCtx, a.st, a.cfg.Storage.Prefix+storage.ProbeKeySuffix, a.log)
+		})
+	}
 	a.syncDone = make(chan struct{})
 	go func() {
 		defer close(a.syncDone)
