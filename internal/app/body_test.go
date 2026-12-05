@@ -139,6 +139,7 @@ func TestRejectedRequestReleasesConnection(t *testing.T) {
 		want   int
 	}{
 		"no token":       {"", http.StatusUnauthorized},
+		"wrong token":    {"Authorization: Bearer " + strings.Repeat("x", 40) + "\r\n", http.StatusUnauthorized},
 		"foreign origin": {"Origin: https://evil.example\r\nAuthorization: Bearer " + tokenB + "\r\n", http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
