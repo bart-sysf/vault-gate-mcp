@@ -149,3 +149,37 @@ type WriteOut struct {
 	AtomicCreate bool   `json:"atomic_create"`
 	OperationID  string `json:"operation_id"`
 }
+
+// AppendNoteIn is the input of append_note.
+type AppendNoteIn struct {
+	Path             string `json:"path" jsonschema:"vault-relative path of an existing note"`
+	ExpectedRevision string `json:"expected_revision" jsonschema:"revision from your last read_note of this note"`
+	Content          string `json:"content" jsonschema:"Markdown to append; a newline is inserted first when the note doesn't end with one"`
+}
+
+// EditNoteIn is the input of edit_note.
+type EditNoteIn struct {
+	Path             string `json:"path" jsonschema:"vault-relative path of an existing note"`
+	ExpectedRevision string `json:"expected_revision" jsonschema:"revision from your last read_note of this note"`
+	OldText          string `json:"old_text" jsonschema:"exact text to replace; must occur exactly once"`
+	NewText          string `json:"new_text" jsonschema:"replacement text"`
+}
+
+// ReplaceNoteIn is the input of replace_note.
+type ReplaceNoteIn struct {
+	Path             string `json:"path" jsonschema:"vault-relative path of an existing note"`
+	ExpectedRevision string `json:"expected_revision" jsonschema:"revision from your last read_note of this note"`
+	Content          string `json:"content" jsonschema:"complete new Markdown content"`
+}
+
+// UpdateOut is the output of the update tools.
+type UpdateOut struct {
+	Path             string `json:"path"`
+	Title            string `json:"title"`
+	Revision         string `json:"revision"`
+	PreviousRevision string `json:"previous_revision"`
+	SizeBytes        int64  `json:"size_bytes"`
+	AtomicUpdate     bool   `json:"atomic_update"`
+	OperationID      string `json:"operation_id"`
+	Changed          bool   `json:"changed"`
+}

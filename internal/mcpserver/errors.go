@@ -15,12 +15,16 @@ const (
 	CodeOutcomeUncertain   = "OUTCOME_UNCERTAIN"
 	CodeStorageUnavailable = "STORAGE_UNAVAILABLE"
 	CodeWriteFailed        = "WRITE_FAILED"
+	CodeNoMatch            = "NO_MATCH"
+	CodeAmbiguousMatch     = "AMBIGUOUS_MATCH"
+	CodeUnsupportedWrite   = "UNSUPPORTED_WRITE_MODE"
 )
 
 // ToolError is a tool failure. Its text is "<CODE>: <message>". Messages
 // never contain the requested path, local paths, credentials or note content,
 // with one exception: OUTCOME_UNCERTAIN names the path that was written, so
-// the client can check it later.
+// the client can check it later. REVISION_CONFLICT names revisions, conflict
+// ids and operation ids, never paths.
 type ToolError struct {
 	Code, Message string
 }
@@ -46,4 +50,8 @@ var (
 	errExists        = toolErr(CodeAlreadyExists, "a note already exists at this path")
 	errUnavailable   = toolErr(CodeStorageUnavailable, "storage is not available for writing; nothing was written")
 	errWriteRejected = toolErr(CodeWriteFailed, "the storage rejected the write; nothing was written")
+
+	errNoMatch         = toolErr(CodeNoMatch, "old_text was not found in the note")
+	errUnsupportedMode = toolErr(CodeUnsupportedWrite, "the conditional write mode needs storage with conditional overwrites; nothing was written")
+	errBackupFailed    = toolErr(CodeInternal, "the backup could not be saved; nothing was written")
 )
