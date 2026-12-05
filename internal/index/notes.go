@@ -34,6 +34,11 @@ const (
 	OutcomeSuccess       = "success"
 )
 
+// MetadataVersion is the version of the extracted note metadata. Bump it when
+// markdown.Parse output changes, so that the startup Reconcile re-extracts
+// the metadata of every note.
+const MetadataVersion = 1
+
 // ErrInvalidQuery wraps full-text query syntax errors.
 var ErrInvalidQuery = errors.New("index: invalid search query")
 
@@ -50,6 +55,7 @@ type Note struct {
 	RemoteSize         int64  // -1 when unknown
 	IndexedAt          time.Time
 	SyncState          string
+	MetadataVersion    int // version of the extracted metadata, 0 before extraction
 }
 
 // Skipped is one row of the skipped_objects table.
@@ -129,8 +135,8 @@ func (x *Index) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// UpsertNote inserts or replaces the note row for n.Path and its full-text
-// entry in one transaction.
+// UpsertNote inserts or replaces the note row for n.Path, its full-text entry
+// and its metadata, extracted from body, in one transaction.
 func (x *Index) UpsertNote(ctx context.Context, n Note, body string) error {
 	if n.Title == "" {
 		n.Title, n.Folder = TitleAndFolder(n.Path)
@@ -157,9 +163,11 @@ RETURNING id`,
 		if _, err := tx.ExecContext(ctx, "DELETE FROM notes_fts WHERE rowid = ?", id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO notes_fts (rowid, path, title, body) VALUES (?, ?, ?, ?)",
-			id, n.Path, n.Title, body)
-		return err
+		if _, err := tx.ExecContext(ctx, "INSERT INTO notes_fts (rowid, path, title, body) VALUES (?, ?, ?, ?)",
+			id, n.Path, n.Title, body); err != nil {
+			return err
+		}
+		return writeMeta(ctx, tx, id, n.Path, body)
 	})
 	if err != nil {
 		return fmt.Errorf("index: upsert note %q: %w", n.Path, err)
@@ -167,7 +175,8 @@ RETURNING id`,
 	return nil
 }
 
-// DeleteNote removes the note row for p and its full-text entry.
+// DeleteNote removes the note row for p, its full-text entry and its
+// metadata.
 func (x *Index) DeleteNote(ctx context.Context, p string) error {
 	err := x.inTx(ctx, func(tx *sql.Tx) error {
 		var id int64
@@ -268,8 +277,8 @@ func (x *Index) DeleteSkipped(ctx context.Context, key string) error {
 	return nil
 }
 
-// Reset deletes every note, full-text entry and skipped object. The sync
-// status is kept.
+// Reset deletes every note with its metadata, every full-text entry and
+// every skipped object. The sync status is kept.
 func (x *Index) Reset(ctx context.Context) error {
 	err := x.inTx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{"DELETE FROM notes", "DELETE FROM notes_fts", "DELETE FROM skipped_objects"} {

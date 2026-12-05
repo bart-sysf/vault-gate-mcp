@@ -80,7 +80,7 @@ func TestEachNote(t *testing.T) {
 func searchPaths(t *testing.T, x *Index, q, folder string) []Hit {
 	t.Helper()
 	var hits []Hit
-	err := x.SearchEach(context.Background(), q, folder, func(h Hit) bool {
+	err := x.SearchEach(context.Background(), q, folder, nil, func(h Hit) bool {
 		hits = append(hits, h)
 		return true
 	})
@@ -115,10 +115,10 @@ func TestSearchEach(t *testing.T) {
 		t.Errorf("folder a_b: %+v", hits)
 	}
 	n := 0
-	if err := x.SearchEach(context.Background(), `"docker"`, "", func(Hit) bool { n++; return false }); err != nil || n != 1 {
+	if err := x.SearchEach(context.Background(), `"docker"`, "", nil, func(Hit) bool { n++; return false }); err != nil || n != 1 {
 		t.Errorf("stop: n = %d, err = %v", n, err)
 	}
-	err := x.SearchEach(context.Background(), `"unterminated`, "", func(Hit) bool { return true })
+	err := x.SearchEach(context.Background(), `"unterminated`, "", nil, func(Hit) bool { return true })
 	if !errors.Is(err, ErrInvalidQuery) {
 		t.Errorf("syntax error: err = %v, want ErrInvalidQuery", err)
 	}

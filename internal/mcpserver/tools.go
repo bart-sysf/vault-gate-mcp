@@ -236,7 +236,7 @@ func (s *server) searchNotes(ctx context.Context, c *call, in SearchIn) (SearchO
 		return SearchOut{}, terr
 	}
 	out := SearchOut{Results: []SearchResult{}}
-	err := s.d.Index.SearchEach(ctx, fts, in.Folder, func(h index.Hit) bool {
+	err := s.d.Index.SearchEach(ctx, fts, in.Folder, nil, func(h index.Hit) bool {
 		if !s.p.CanRead(h.Path) {
 			return true
 		}

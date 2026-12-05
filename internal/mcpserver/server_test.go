@@ -438,7 +438,7 @@ func TestSearchNotes(t *testing.T) {
 	e.put("Private/lives.md", "lives lives lives lives\n")
 	e.put("Inbox/lives.md", "it lives somewhere in a long sentence about many other things\n")
 	var first string
-	if err := e.idx.SearchEach(context.Background(), `"lives"`, "", func(h index.Hit) bool { first = h.Path; return false }); err != nil || first != "Private/lives.md" {
+	if err := e.idx.SearchEach(context.Background(), `"lives"`, "", nil, func(h index.Hit) bool { first = h.Path; return false }); err != nil || first != "Private/lives.md" {
 		t.Fatalf("unfiltered best match = %q, %v; the test needs the denied note first", first, err)
 	}
 	out, _ = decode[SearchOut](t, cs, "search_notes", map[string]any{"query": "lives", "limit": 1})
