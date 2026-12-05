@@ -9,12 +9,13 @@ import (
 
 // Policy is the read and write permission and tool allowlist of one client.
 type Policy struct {
-	client    string
-	read      []string
-	write     []string
-	deny      []string
-	writeMode string
-	tools     map[string]bool // nil grants every tool
+	client     string
+	read       []string
+	write      []string
+	deny       []string
+	denyFolded []string // deny patterns after vaultpath.Fold
+	writeMode  string
+	tools      map[string]bool // nil grants every tool
 }
 
 // New builds the policy of client c.
@@ -25,6 +26,9 @@ func New(c config.Client) *Policy {
 		write:     append([]string(nil), c.Permissions.Write...),
 		deny:      append([]string(nil), c.Permissions.Deny...),
 		writeMode: c.Permissions.WriteMode,
+	}
+	for _, d := range p.deny {
+		p.denyFolded = append(p.denyFolded, vaultpath.Fold(d))
 	}
 	if len(c.Permissions.Tools) > 0 {
 		p.tools = make(map[string]bool, len(c.Permissions.Tools))
@@ -39,10 +43,16 @@ func New(c config.Client) *Policy {
 func (p *Policy) Client() string { return p.client }
 
 // CanRead reports whether the client may read the vault path: it matches at
-// least one read pattern and no deny pattern. An empty read list allows
-// nothing.
+// least one read pattern exactly and is not denied (see denied). An empty
+// read list allows nothing.
 func (p *Policy) CanRead(path string) bool {
-	return vaultpath.MatchAny(p.read, path) && !vaultpath.MatchAny(p.deny, path)
+	return vaultpath.MatchAny(p.read, path) && !p.denied(path)
+}
+
+// denied reports whether a deny pattern matches path exactly or after
+// folding both (fail closed: folding only adds denials).
+func (p *Policy) denied(path string) bool {
+	return vaultpath.MatchAny(p.deny, path) || vaultpath.MatchAny(p.denyFolded, vaultpath.Fold(path))
 }
 
 // Grants reports whether the client may use tool. An empty tools list grants
@@ -52,9 +62,9 @@ func (p *Policy) Grants(tool string) bool {
 }
 
 // CanWrite reports whether the client may write the vault path: it matches
-// at least one write pattern and no deny pattern.
+// at least one write pattern exactly and is not denied (see denied).
 func (p *Policy) CanWrite(path string) bool {
-	return vaultpath.MatchAny(p.write, path) && !vaultpath.MatchAny(p.deny, path)
+	return vaultpath.MatchAny(p.write, path) && !p.denied(path)
 }
 
 // CanCreate reports whether the client gets the write tools: its write mode

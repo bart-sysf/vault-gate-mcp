@@ -2,7 +2,9 @@
 // patterns used by mirror exclusions and client permissions.
 //
 // Paths and patterns use "/" as the separator and are compared byte for byte:
-// matching is case-sensitive and applies no Unicode normalization.
+// matching is case-sensitive and applies no Unicode normalization. The one
+// exception is policy, which also matches deny patterns on folded forms (see
+// Fold), so that a case or normalization variant cannot slip past a denial.
 package vaultpath
 
 import (
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Class is the result of classifying a vault-relative key.
@@ -163,4 +167,4 @@ func hasBackslashOrControl(s string) bool {
 
 // Fold returns the form used for fail-closed deny matching: lowercased, then
 // NFC-normalized.
-func Fold(s string) string { return s } // TODO: stub
+func Fold(s string) string { return norm.NFC.String(strings.ToLower(s)) }
