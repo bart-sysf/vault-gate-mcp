@@ -355,10 +355,11 @@ func TestCreateFolderPath(t *testing.T) {
 	if len(e.st.Calls()) != 0 {
 		t.Errorf("calls = %v", e.st.Calls())
 	}
-	// A sibling that only shares the name prefix is fine.
+	// Notes below a folder that only shares the name prefix don't count.
+	e = newEnv(t, "full", nil)
 	e.index("Projects/Garage.mdx/y.md", "note")
-	if _, err := e.create(Request{Path: "Projects/Garage2.md", Content: []byte(marker)}); err != nil {
-		t.Errorf("unrelated path: %v", err)
+	if _, err := e.create(Request{Path: "Projects/Garage.md", Content: []byte(marker)}); err != nil {
+		t.Errorf("sibling prefix: %v", err)
 	}
 }
 

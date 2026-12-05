@@ -191,7 +191,7 @@ func TestCreateNoteErrors(t *testing.T) {
 		// (b) exclusion, before size.
 		{c(map[string]any{"folder": "Templates", "content": big}), "INVALID_PATH: notes cannot be created at this path"},
 		{c(map[string]any{"folder": "Inbox/a.md"}), "INVALID_PATH: notes cannot be created at this path"},
-		{c(map[string]any{"path": "Inbox/dir.md"}), "INVALID_PATH: notes cannot be created at this path"},
+		{c(map[string]any{"path": "Inbox/dir.md", "content": big}), "INVALID_PATH: notes cannot be created at this path"},
 		// (c) size, before existence.
 		{c(map[string]any{"path": "Inbox/a.md", "content": big}), "CONTENT_TOO_LARGE: content exceeds the maximum note size"},
 		// (d) existence.
