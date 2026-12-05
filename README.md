@@ -137,7 +137,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 | Code | Meaning |
 |---|---|
-| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. |
+| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror or below an existing note. |
 | `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
 | `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`). |
@@ -153,9 +153,9 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 ## Writes
 
-The write tools only create notes; they never overwrite or delete an existing note. Changing existing notes comes in a later milestone.
+The write tools only create notes; they never overwrite or delete an existing note. Changing existing notes comes in M5.
 
-- **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Garage configuration 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
+- **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Garage configuration 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
 - **Proposals.** `propose_note_update` checks that the target is readable and still at `target_revision`, then creates `<folder>/Proposal <target title> <8 hex>.md` with frontmatter (`vault_gate_proposal: true`, `target`, `target_revision`, `reason`, `client`, `created_at`), a link to the target, the reason and the changes. The target isn't changed.
 - **Visible at once.** A created note is in the mirror and the index before the tool returns, so `read_note` finds it right away.
 - **Atomic creates.** With `storage.conditional_writes` `create` or `full`, a write is a single `PUT` with `If-None-Match: *`, so it can't replace an object created at the same moment (`atomic_create: true`). With `none`, the server checks with `HEAD` and then writes (`atomic_create: false`): an object created by someone else between those two requests can be overwritten. Creates within one server are serialized, so the server never races with itself.

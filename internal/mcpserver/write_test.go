@@ -158,9 +158,9 @@ func TestCreateNoteTool(t *testing.T) {
 func TestCreateNoteErrors(t *testing.T) {
 	e := newEnv(t)
 	st := e.withWriter("full", nil)
-	// Write Inbox and Private, read everything but Private.
+	// Write Inbox and Templates (excluded from the mirror), read everything.
 	cs := e.session(policy.New(config.Client{Name: "agent", Permissions: config.Permissions{
-		Read: []string{"**"}, Deny: []string{"Secret"}, Write: []string{"Inbox", "Private", "Templates"}, WriteMode: "create_only",
+		Read: []string{"**"}, Write: []string{"Inbox", "Templates"}, WriteMode: "create_only",
 	}}))
 	cs2 := e.session(policy.New(config.Client{Name: "agent", Permissions: config.Permissions{
 		Read: []string{"Inbox"}, Write: []string{"Inbox", "Projects"}, WriteMode: "create_only",
@@ -186,6 +186,7 @@ func TestCreateNoteErrors(t *testing.T) {
 		// (a) permission, before exclusion and size.
 		{c(map[string]any{"path": "Notes/x.md", "content": big}), "PERMISSION_DENIED: writing to this path is not allowed"},
 		{c(map[string]any{"folder": "Notes", "content": big}), "PERMISSION_DENIED: writing to this path is not allowed"},
+		{c(map[string]any{"path": "Notes/Templates.md"}), "PERMISSION_DENIED: writing to this path is not allowed"},
 		// (b) exclusion, before size.
 		{c(map[string]any{"folder": "Templates", "content": big}), "INVALID_PATH: notes cannot be created at this path"},
 		{c(map[string]any{"folder": "Inbox/a.md"}), "INVALID_PATH: notes cannot be created at this path"},

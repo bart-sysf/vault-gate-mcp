@@ -99,21 +99,33 @@ func (x *Index) MarkPendingUncertain(ctx context.Context, at time.Time) (int, er
 // DeleteResolvedOperations deletes applied, failed and not_applied
 // operations last updated before before. Uncertain ones are kept.
 func (x *Index) DeleteResolvedOperations(ctx context.Context, before time.Time) (int, error) {
-	ops := 0
-	for _, state := range []string{OpApplied, OpFailed, OpNotApplied} {
-		list, err := x.OperationsByState(ctx, state)
-		if err != nil {
-			return ops, err
+	// The first 19 characters (to the second) of a UTC RFC 3339 time sort as
+	// text, so SQL narrows the rows and Go compares the exact times.
+	rows, err := x.db.QueryContext(ctx, `SELECT id, updated_at FROM operations
+  WHERE state IN (?, ?, ?) AND substr(updated_at, 1, 19) <= ?`,
+		OpApplied, OpFailed, OpNotApplied, formatTime(before)[:19])
+	if err != nil {
+		return 0, fmt.Errorf("index: delete operations: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id, updated string
+		if err := rows.Scan(&id, &updated); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("index: delete operations: %w", err)
 		}
-		for _, op := range list {
-			if !op.UpdatedAt.Before(before) {
-				continue
-			}
-			if _, err := x.db.ExecContext(ctx, "DELETE FROM operations WHERE id = ?", op.ID); err != nil {
-				return ops, fmt.Errorf("index: delete operation: %w", err)
-			}
-			ops++
+		if t, err := time.Parse(time.RFC3339Nano, updated); err == nil && t.Before(before) {
+			ids = append(ids, id)
 		}
 	}
-	return ops, nil
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("index: delete operations: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := x.db.ExecContext(ctx, "DELETE FROM operations WHERE id = ?", id); err != nil {
+			return 0, fmt.Errorf("index: delete operation: %w", err)
+		}
+	}
+	return len(ids), nil
 }

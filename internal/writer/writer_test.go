@@ -472,6 +472,13 @@ func TestCreateAmbiguous(t *testing.T) {
 	if ops := e.ops(index.OpUncertain); len(ops) != 1 || ops[0].ID != ue.OperationID {
 		t.Errorf("journal = %+v", ops)
 	}
+
+	// A 5xx is ambiguous, not a rejection.
+	e.st.FailNextPut(&storage.StatusError{Code: 503, Err: errors.New("SlowDown")}, false)
+	_, err = e.create(Request{Path: "c.md", Content: []byte(marker)})
+	if !errors.As(err, &ue) || ue.Path != "c.md" {
+		t.Errorf("503: err = %v, want *UncertainError", err)
+	}
 }
 
 func TestReconcile(t *testing.T) {

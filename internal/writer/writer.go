@@ -256,6 +256,7 @@ func (w *Writer) attempt(ctx context.Context, req Request, rel string) (Result, 
 		case err == nil:
 			return Result{}, exists, "", nil
 		case !errors.Is(err, storage.ErrNotFound):
+			w.d.Log.Warn("existence check failed", "path", rel, "error", err.Error())
 			return Result{}, failure, "", fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
 	}
@@ -386,6 +387,9 @@ func (w *Writer) Reconcile(ctx context.Context) {
 			continue
 		}
 		w.d.Log.Info("operation resolved", "operation_id", op.ID, "path", op.Path, "state", state)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	cutoff := w.d.Now().Add(-time.Duration(w.cfg.RetentionDays) * 24 * time.Hour)
 	if _, err := w.d.Index.DeleteResolvedOperations(ctx, cutoff); err != nil {
