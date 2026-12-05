@@ -26,6 +26,7 @@ type Memory struct {
 	cond     Capability
 	putErr   error
 	putApply bool
+	putHook  func()
 }
 
 type memObject struct {
@@ -81,6 +82,28 @@ func (m *Memory) Set(key string, data []byte, lastModified time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.objects[key] = memObject{data: slices.Clone(data), etag: memETag(data), lastModified: lastModified.UTC()}
+}
+
+// SetMeta sets the content type and a copy of the metadata of the object at
+// key. It does nothing when key does not exist.
+func (m *Memory) SetMeta(key, contentType string, md map[string]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objects[key]
+	if !ok {
+		return
+	}
+	o.contentType, o.metadata = contentType, maps.Clone(md)
+	m.objects[key] = o
+}
+
+// OnNextPut runs fn once, after the next successful Put has stored its
+// object and outside the lock, so fn may call Set. It simulates another
+// writer right after a Put.
+func (m *Memory) OnNextPut(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.putHook = fn
 }
 
 // Delete removes key.
@@ -234,21 +257,31 @@ func (m *Memory) Head(ctx context.Context, key string) (ObjectInfo, error) {
 
 // Put implements Storage.
 func (m *Memory) Put(ctx context.Context, key string, data []byte, opts PutOptions) (string, error) {
+	etag, hook, err := m.put(key, data, opts)
+	if hook != nil {
+		hook()
+	}
+	return etag, err
+}
+
+// put stores the object and returns the OnNextPut hook to run after a
+// successful Put.
+func (m *Memory) put(key string, data []byte, opts PutOptions) (string, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "Put")
 	failErr, failApply := m.putErr, m.putApply
 	m.putErr, m.putApply = nil, false
 	if failErr != nil && !failApply {
-		return "", fmt.Errorf("storage: put %q: %w", key, failErr)
+		return "", nil, fmt.Errorf("storage: put %q: %w", key, failErr)
 	}
 	existing, exists := m.objects[key]
 	if failErr == nil {
 		if opts.IfNoneMatch && m.cond != CapNone && exists {
-			return "", fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
+			return "", nil, fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
 		}
 		if opts.IfMatch != "" && m.cond == CapFull && (!exists || existing.etag != opts.IfMatch) {
-			return "", fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
+			return "", nil, fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
 		}
 	}
 	o := memObject{
@@ -260,9 +293,11 @@ func (m *Memory) Put(ctx context.Context, key string, data []byte, opts PutOptio
 	}
 	m.objects[key] = o
 	if failErr != nil {
-		return "", fmt.Errorf("storage: put %q: %w", key, failErr)
+		return "", nil, fmt.Errorf("storage: put %q: %w", key, failErr)
 	}
-	return o.etag, nil
+	hook := m.putHook
+	m.putHook = nil
+	return o.etag, hook, nil
 }
 
 func (o memObject) info(key string) ObjectInfo {
