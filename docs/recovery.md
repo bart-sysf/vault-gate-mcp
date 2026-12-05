@@ -85,5 +85,5 @@ Details: README [Rebuilding the index](../README.md#rebuilding-the-index).
 **Symptom:** the container restarts or exits right away.
 
 1. Exit code 2 means a configuration error. The log names the key; fix `config.yaml` or the environment it references.
-2. `index is in use by another process` means another process holds `<index.database>.lock`: a second server, or a `rebuild-index` still running on the same volume. Stop it, then start the server.
+2. `startup failed` with `lock: held by another process` (from the server) or `index is in use by another process` (from `rebuild-index`) means another process holds `<index.database>.lock`: a second server, or a `rebuild-index` still running on the same volume. Stop it, then start the server.
 3. For other errors, read the log record before the exit; storage problems at startup don't stop the server, only configuration and local-disk problems do.

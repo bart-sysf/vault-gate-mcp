@@ -25,6 +25,17 @@ func holdHandler() (h http.Handler, started chan string, release chan struct{}) 
 	return h, started, release
 }
 
+// waitStarted waits until the next held request reaches the handler, and
+// fails the test when none does within 5s.
+func waitStarted(t *testing.T, started <-chan string) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not reach the handler within 5s")
+	}
+}
+
 // within runs fn and fails the test when it does not return within 5s.
 func within(t *testing.T, fn func()) {
 	t.Helper()
@@ -59,7 +70,7 @@ func TestLimitPerClient(t *testing.T) {
 	codes := make(chan int, 8)
 	hold := func(client string) {
 		held.Go(func() { codes <- do(client).Code })
-		<-started
+		waitStarted(t, started)
 	}
 
 	hold("a")
@@ -122,7 +133,7 @@ func TestLimitSkipsUnauthenticated(t *testing.T) {
 		held.Go(func() { codes <- send(tokenB) })
 	}
 	for range maxConcurrentPerClient {
-		<-started
+		waitStarted(t, started)
 	}
 
 	for round := 0; round < 2; round++ {
@@ -141,7 +152,7 @@ func TestLimitSkipsUnauthenticated(t *testing.T) {
 		t.Errorf("ninth tokenB request = %d, want 429", c)
 	}
 	held.Go(func() { codes <- send(tokenA) })
-	<-started
+	waitStarted(t, started)
 
 	close(release)
 	released = true

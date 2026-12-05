@@ -107,13 +107,13 @@ func TestClassify(t *testing.T) {
 }
 
 func TestFold(t *testing.T) {
-	if "Privé" == "Privé" {
+	if "Priv\u00e9" == "Prive\u0301" {
 		t.Fatal("NFC and NFD inputs are equal")
 	}
 	for in, want := range map[string]string{
-		"Privé":     "privé",
-		"Privé":      "privé",
-		"Inbox/A.md": "inbox/a.md",
+		"Prive\u0301": "priv\u00e9",
+		"Priv\u00e9":  "priv\u00e9",
+		"Inbox/A.md":  "inbox/a.md",
 	} {
 		if got := Fold(in); got != want {
 			t.Errorf("Fold(%q) = %q, want %q", in, got, want)

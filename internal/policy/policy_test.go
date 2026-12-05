@@ -114,14 +114,14 @@ func TestCanUpdate(t *testing.T) {
 
 func TestDenyFolding(t *testing.T) {
 	p := New(config.Client{Name: "agent", Permissions: config.Permissions{
-		Read: []string{"**"}, Deny: []string{"Private", "Privé"},
+		Read: []string{"**"}, Deny: []string{"Private", "Priv\u00e9"},
 	}})
 	for path, want := range map[string]bool{
 		"private/x.md":     false,
 		"PRIVATE/sub/y.md": false,
 		"Private/x.md":     false,
-		"Privé/x.md":      false, // NFD
-		"privé/x.md":       false,
+		"Prive\u0301/x.md": false, // NFD
+		"priv\u00e9/x.md":  false,
 		"PrivateNotes.md":  true,
 		"Inbox/a.md":       true,
 	} {
