@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
@@ -34,13 +35,28 @@ func (l localApplier) ApplyLocal(ctx context.Context, rel string, data []byte, e
 	return l.e.idx.UpsertNote(ctx, n, string(data))
 }
 
+// history returns the history directory of e, opened on first use.
+func (e *env) history() *history.History {
+	e.t.Helper()
+	if e.hist == nil {
+		e.hdir = e.t.TempDir()
+		h, err := history.Open(e.hdir)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		e.t.Cleanup(func() { _ = h.Close() })
+		e.hist = h
+	}
+	return e.hist
+}
+
 // withWriter gives e a writer over a fresh Memory with the given capability
 // setting and random bytes (nil: crypto/rand).
 func (e *env) withWriter(setting string, rnd []byte) *storage.Memory {
 	e.t.Helper()
 	st := storage.NewMemory()
 	d := writer.Deps{
-		Storage: st, Index: e.idx, Local: localApplier{e}, Caps: writer.NewCapabilities(setting),
+		Storage: st, Index: e.idx, Local: localApplier{e}, Caps: writer.NewCapabilities(setting), History: e.history(),
 		Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Now: func() time.Time { return e.now },
 	}
 	if rnd != nil {

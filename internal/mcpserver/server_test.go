@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/history"
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/mirror"
 	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
@@ -51,6 +52,8 @@ type env struct {
 	ready bool
 	now   time.Time
 	w     *writer.Writer // nil: no write tools
+	hist  *history.History
+	hdir  string
 }
 
 var testNotes = map[string]string{

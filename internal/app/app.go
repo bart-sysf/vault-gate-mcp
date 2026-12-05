@@ -184,14 +184,15 @@ func build(cfg *config.Config, log *slog.Logger, version string, newStorage func
 	probe := anyWriter(cfg)
 	caps := writer.NewCapabilities(cfg.Storage.ConditionalWrites)
 	w, err := writer.New(ctx, writer.Config{
-		Prefix:         cfg.Storage.Prefix,
-		Exclude:        cfg.Mirror.Exclude,
-		MaxNoteSize:    int64(cfg.Mirror.MaxNoteSizeBytes),
-		RequestTimeout: cfg.Storage.RequestTimeoutDuration,
-		RetentionDays:  cfg.History.RetentionDays,
-		ProbeEnabled:   probe,
+		Prefix:           cfg.Storage.Prefix,
+		Exclude:          cfg.Mirror.Exclude,
+		MaxNoteSize:      int64(cfg.Mirror.MaxNoteSizeBytes),
+		RequestTimeout:   cfg.Storage.RequestTimeoutDuration,
+		RetentionDays:    cfg.History.RetentionDays,
+		MinimumRevisions: cfg.History.MinimumRevisions,
+		ProbeEnabled:     probe,
 	}, writer.Deps{
-		Storage: st, Index: lc.idx, Local: s, Caps: caps, Log: log, Now: time.Now, Rand: rand.Reader,
+		Storage: st, Index: lc.idx, Local: s, Caps: caps, History: lc.hist, Log: log, Now: time.Now, Rand: rand.Reader,
 	})
 	if err != nil {
 		_ = lc.close()
