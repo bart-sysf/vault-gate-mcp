@@ -48,6 +48,7 @@ type App struct {
 	probe           bool // at least one client can write
 	handler         http.Handler
 	shutdownTimeout time.Duration
+	bodyTimeout     time.Duration // read deadline of an /mcp request body
 	syncDone        chan struct{}
 	servers         map[string]*mcp.Server // by client name
 	tokens          []clientToken
@@ -212,6 +213,7 @@ func build(cfg *config.Config, log *slog.Logger, version string, newStorage func
 		caps:            caps,
 		probe:           probe,
 		shutdownTimeout: ShutdownTimeout,
+		bodyTimeout:     bodyReadTimeout,
 	}
 	if err := a.buildServers(version); err != nil {
 		_ = lc.close()
@@ -328,11 +330,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		a.syncer.Run(syncCtx)
 	}()
 
-	srv := &http.Server{
-		Handler:           a.handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelError),
-	}
+	srv := newHTTPServer(a.handler, a.log)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 
@@ -364,6 +362,25 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		return ErrShutdownTimeout
 	}
 	return nil
+}
+
+const (
+	idleTimeout    = 120 * time.Second
+	maxHeaderBytes = 1 << 16
+)
+
+// newHTTPServer builds the HTTP server. There is no ReadTimeout or
+// WriteTimeout: net/http cancels the request context when ReadTimeout passes,
+// and write tools can wait on several storage requests. readBodyWithin bounds
+// the body read of /mcp instead.
+func newHTTPServer(h http.Handler, log *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
+	}
 }
 
 // Close closes the index, mirror and history, then releases the lock.

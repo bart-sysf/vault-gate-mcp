@@ -2,7 +2,7 @@
 
 Vault Gate MCP is an MCP server that gives AI agents controlled access to an Obsidian vault stored as plain Markdown objects in S3-compatible object storage. It keeps a local mirror and search index of the vault, and lets each configured client read, search and (where allowed) write only the notes its permissions cover. It works with any S3-compatible backend and any MCP client.
 
-> **Status: early development.** The server mirrors the vault to local disk, keeps a full-text index of it, and serves read-only MCP tools to authenticated clients. Write tools arrive in later milestones; see the [roadmap](docs/roadmap.md).
+> **Status:** feature-complete for its first public release (milestones M0–M7 in the [roadmap](docs/roadmap.md)). Read [Known limitations](#known-limitations) before relying on it.
 
 ## Quick start
 
@@ -92,6 +92,16 @@ With `read: ["**"]` and `deny: ["Private", "Templates/**"]`:
 | `PrivateNotes.md`, `InboxBackup/b.md` | yes |
 
 With `read: ["Inbox/**"]`, `InboxBackup/b.md` is not readable.
+
+Deny patterns fail closed: besides the exact match, they also match case-insensitively and after Unicode NFC normalization of both the pattern and the path, so a note uploaded in another case or in decomposed (NFD) form, as macOS does, can't slip past them. `read` and `write` patterns match exactly, so folding can only remove access, never grant it. With `read: ["**"]` and `deny: ["Private", "Privé"]`:
+
+| Path | Readable |
+|---|---|
+| `private/x.md`, `PRIVATE/sub/y.md` | no |
+| `Privé/x.md` in NFD form, `privé/x.md` | no |
+| `PrivateNotes.md` | yes |
+
+With `read: ["Inbox"]`, `inbox/a.md` is not readable.
 
 `permissions.tools` limits the tools a client sees: empty grants every tool, otherwise exactly the named ones. A tool that isn't granted is absent from `tools/list` and can't be called.
 
@@ -192,7 +202,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 `create_note` and `propose_note_update` only create notes; they never overwrite or delete an existing note. The update tools change existing notes under the client's write mode. No tool deletes, moves or renames a note.
 
-- **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Garage configuration 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
+- **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Meeting notes 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
 - **Proposals.** `propose_note_update` checks that the target is readable and still at `target_revision`, then creates `<folder>/Proposal <target title> <8 hex>.md` with frontmatter (`vault_gate_proposal: true`, `target`, `target_revision`, `reason`, `client`, `created_at`), a link to the target, the reason and the changes. The target isn't changed.
 - **Visible at once.** A created note is in the mirror and the index before the tool returns, so `read_note` finds it right away.
 - **Atomic creates.** With `storage.conditional_writes` `create` or `full`, a write is a single `PUT` with `If-None-Match: *`, so it can't replace an object created at the same moment (`atomic_create: true`). With `none`, the server checks with `HEAD` and then writes (`atomic_create: false`): an object created by someone else between those two requests can be overwritten. Creates within one server are serialized, so the server never races with itself.
@@ -244,7 +254,7 @@ Paths that are not valid UTF-8, contain `\` or control characters, have an empty
 - Patterns are split on `/`. `*`, `?` and `[…]` match within one segment and never cross `/`.
 - `**` as a whole segment matches zero or more segments. It can't be part of a longer segment (`a**` and `x/**y` are invalid).
 - A pattern that matches a folder covers everything below it: `Templates` excludes `Templates/Daily.md`.
-- Matching is case-sensitive and byte-exact.
+- Matching is case-sensitive and byte-exact. Only `permissions.deny` also matches folded forms (see [Permissions](#permissions)).
 - Patterns must not be empty, start or end with `/`, contain `\`, control characters, empty, `.` or `..` segments, or invalid bracket expressions.
 
 | Pattern | Path | Match |
@@ -297,6 +307,26 @@ A missing or empty index is also rebuilt automatically at startup. Notes indexed
 
 After an upgrade that changes the extracted [Obsidian metadata](#obsidian-metadata), the first start re-extracts it from the mirror for every note, without contacting storage; the `index reconciled` log record counts these notes as `reindexed`.
 
+## Limits
+
+- `/mcp` request bodies are capped at 1 MiB. Note content is JSON-escaped inside the request, so one write call carries somewhat less than 1 MiB of note content, even when `mirror.max_note_size_bytes` is larger.
+- Each client has at most 8 concurrent `/mcp` requests; more get `429` with `Retry-After: 1` and log `request limit reached`.
+- HTTP limits: request headers are at most 64 KiB and must arrive within 10 s, an `/mcp` request body must arrive within 30 s (otherwise `408`), and idle keep-alive connections are closed after 120 s. Tool calls themselves have no overall time limit beyond the storage timeouts.
+- The example `compose.yaml` limits memory to 512 MiB (`GOMEMLIMIT` 460MiB) and processes to 256. Raise them for very large vaults.
+
+## Known limitations
+
+- Without conditional overwrites, `guarded` updates have a race window with other writers (see [Updates](#updates)).
+- With `storage.conditional_writes: none`, creates are not atomic: an object created by someone else between the existence check and the write can be overwritten.
+- Keys are exact bytes, so notes whose paths differ only in case or in NFC/NFD form are separate notes. `read`, `write` and `mirror.exclude` patterns match exactly; only `deny` folds.
+- Run one server per vault: writes are serialized only within one server.
+- The server speaks plain HTTP. Expose `/mcp` only on a private network, over a VPN, or behind a TLS-terminating reverse proxy.
+- `history.directory` and the mirror hold note content in plain files. Protect the `/data` volume and its backups.
+- One vault per server. There are no delete, move or rename tools, and no automatic merging of conflicting changes.
+- Vaults encrypted by a sync plugin are unsupported.
+- Stateless Streamable HTTP sends no server-initiated requests or notifications.
+- Published images are `linux/amd64` only.
+
 ## Commands
 
 - `vault-gate-mcp --config <path>` runs the server. It stops gracefully on SIGINT or SIGTERM.
@@ -307,7 +337,7 @@ After an upgrade that changes the extracted [Obsidian metadata](#obsidian-metada
 
 ## Development
 
-Requires Go 1.27.4. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image.
+Requires Go 1.27.4. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image. See [CONTRIBUTING.md](CONTRIBUTING.md) for integration tests and pull requests.
 
 ## Releases
 
@@ -323,6 +353,10 @@ The release rules live in `.releaserc.json` and `internal/release` (run in CI th
 
 - [Compatibility notes](docs/compatibility.md): storage requirements and known backend, sync-plugin and client behavior.
 - [Roadmap](docs/roadmap.md): milestones and their status.
+- [Security model](docs/security.md): threat model, controls and deployment checklist.
+- [Recovery runbook](docs/recovery.md): what to do after conflicts, outages and lost data.
+- [Acceptance checklist](docs/acceptance.md): the manual check with a real sync plugin.
+- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md).
 
 ## License
 

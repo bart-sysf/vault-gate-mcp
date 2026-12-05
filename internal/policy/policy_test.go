@@ -111,3 +111,44 @@ func TestCanUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestDenyFolding(t *testing.T) {
+	p := New(config.Client{Name: "agent", Permissions: config.Permissions{
+		Read: []string{"**"}, Deny: []string{"Private", "Priv\u00e9"},
+	}})
+	for path, want := range map[string]bool{
+		"private/x.md":     false,
+		"PRIVATE/sub/y.md": false,
+		"Private/x.md":     false,
+		"Prive\u0301/x.md": false, // NFD
+		"priv\u00e9/x.md":  false,
+		"PrivateNotes.md":  true,
+		"Inbox/a.md":       true,
+	} {
+		if got := p.CanRead(path); got != want {
+			t.Errorf("CanRead(%q) = %v, want %v", path, got, want)
+		}
+	}
+
+	exact := New(config.Client{Permissions: config.Permissions{Read: []string{"Inbox"}}})
+	if exact.CanRead("inbox/a.md") {
+		t.Error("read Inbox: inbox/a.md allowed; read patterns must stay exact")
+	}
+
+	w := New(config.Client{Permissions: config.Permissions{
+		Write: []string{"Inbox"}, Deny: []string{"Inbox/Secret"}, WriteMode: "guarded",
+	}})
+	if w.CanWrite("Inbox/secret/x.md") {
+		t.Error("CanWrite(Inbox/secret/x.md) = true, want false")
+	}
+	if !w.CanWrite("Inbox/a.md") {
+		t.Error("CanWrite(Inbox/a.md) = false, want true")
+	}
+
+	// Folding only adds denials: a pattern whose folded form matches nothing
+	// still denies what it matched exactly.
+	r := New(config.Client{Permissions: config.Permissions{Read: []string{"**"}, Deny: []string{"[Z-a]"}}})
+	if r.CanRead("_/x.md") {
+		t.Error("deny [Z-a]: _/x.md allowed")
+	}
+}

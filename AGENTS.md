@@ -18,3 +18,4 @@ Vault Gate MCP (`vault-gate-mcp`) is an MCP server that gives AI agents controll
 - Logs go to stderr only, through `log/slog`. stdout is reserved for the stdio transport; the only stdout output is `--version` and the `history` command.
 - Never log secrets or include them in errors. Resolved secrets live in `config.Secret`, which never prints its value.
 - A new config key goes in `config.example.yaml` and the README configuration table in the same change.
+- Permission checks fail closed: deny patterns also match folded (case and NFC); never make read or write matching looser. Update `docs/security.md` when authentication, permissions or limits change.

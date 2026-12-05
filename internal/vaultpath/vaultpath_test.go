@@ -105,3 +105,18 @@ func TestClassify(t *testing.T) {
 		t.Errorf("empty prefix: Classify = %v, want Eligible", got)
 	}
 }
+
+func TestFold(t *testing.T) {
+	if "Priv\u00e9" == "Prive\u0301" {
+		t.Fatal("NFC and NFD inputs are equal")
+	}
+	for in, want := range map[string]string{
+		"Prive\u0301": "priv\u00e9",
+		"Priv\u00e9":  "priv\u00e9",
+		"Inbox/A.md":  "inbox/a.md",
+	} {
+		if got := Fold(in); got != want {
+			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

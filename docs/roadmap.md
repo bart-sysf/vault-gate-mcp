@@ -15,7 +15,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Done |
 | M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Done |
 | M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Done |
-| M7 | Hardening and release | Definition of done met; ready to publish as open source | Planned |
+| M7 | Hardening and release | Definition of done met; ready to publish as open source | Done |
 
 ### M0 — Compatibility research
 
@@ -76,8 +76,8 @@ This is the first milestone worth deploying.
 ### M7 — Hardening and release
 
 - Fault-injection and concurrency tests (write failures, timeouts, crashes).
-- Acceptance tests with a disposable vault synchronized through an S3 sync plugin.
-- Resource limits, a security review, and multi-architecture (amd64, arm64) images.
+- External-writer integration tests in CI and a manual sync-plugin checklist ([acceptance.md](acceptance.md)).
+- Resource limits, a security review ([security.md](security.md)) and `govulncheck` in CI. Images are published for `linux/amd64` only.
 - Complete user documentation: configuration reference, permission semantics, recovery procedure, compatibility notes and known limitations.
 - Licence, contribution guide and release process for publishing as open source.
 

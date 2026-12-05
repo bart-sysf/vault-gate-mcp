@@ -9,6 +9,7 @@ require (
 	github.com/aws/smithy-go v1.28.13
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/text v0.44.0
 	modernc.org/sqlite v1.64.0
 )
 

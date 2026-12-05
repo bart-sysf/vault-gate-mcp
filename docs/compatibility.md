@@ -79,7 +79,7 @@ Point the agent's MCP server entry at `http://<host>:8080/mcp` (Streamable HTTP)
 
 ## Design consequences
 
-1. Keys are treated as exact byte strings and never Unicode-normalized. Two keys that differ only in NFC/NFD form are two notes.
+1. Keys are treated as exact byte strings and never Unicode-normalized. Two keys that differ only in NFC/NFD form are two notes. Deny patterns are the exception: they also match case-insensitively and after NFC normalization, so a variant can't slip past them (see README Permissions).
 2. ETags are opaque; revisions are the SHA-256 of the content. `LastModified` may have only second precision.
 3. Conditional-write support varies by backend. `storage.conditional_writes: auto` probes it at startup (see [Storage requirements](#storage-requirements)); with `none`, creates check with `HEAD` before the `PUT` and report `atomic_create: false`. The `conditional` write mode fails closed without `full`: a declared `none` or `create` is a configuration error, and with `auto` the update tools return `UNSUPPORTED_WRITE_MODE`. The `guarded` mode sends `If-Match` with the fetched ETag when the capability is `full`, and otherwise compares and writes (`atomic_update: false`).
 4. Built-in exclusions: any path segment starting with `.` (covering `.obsidian/`, `.trash/`, `.git/` and the server's own `.vault-gate-mcp/`), non-`.md` objects, zero-byte keys ending in `/`, and the two `_remotely-save-metadata-on-remote.*` files. Users add more with `mirror.exclude`. Segments starting with `_` are not excluded by default.

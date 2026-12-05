@@ -71,8 +71,7 @@ func (a *App) buildHandler() http.Handler {
 			MaxRequestBodyBytes: maxRequestBodyBytes,
 			Logger:              a.log,
 		})
-		bearer := auth.RequireBearerToken(a.verifyToken, &auth.RequireBearerTokenOptions{})
-		mux.Handle("/mcp", originCheck(a.cfg.Server.AllowedOrigins, challenge(bearer(mcpHandler))))
+		mux.Handle("/mcp", bodyDeadline(a.bodyTimeout, originCheck(a.cfg.Server.AllowedOrigins, a.bearerChain(mcpHandler))))
 	}
 	return mux
 }
@@ -113,6 +112,7 @@ func originCheck(allowed []string, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" && !set[origin] {
+			w.Header().Set("Connection", "close") // don't wait for the unread body
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
@@ -122,7 +122,9 @@ func originCheck(allowed []string, next http.Handler) http.Handler {
 
 // challenge makes every 401 carry a WWW-Authenticate header. The SDK
 // middleware adds one only for a rejected token, not for a missing or
-// non-bearer Authorization header.
+// non-bearer Authorization header. A 401 also closes the connection, so
+// net/http doesn't wait for the unread body of an unauthenticated request
+// before answering.
 func challenge(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(&challengeWriter{ResponseWriter: w}, r)
@@ -134,8 +136,11 @@ type challengeWriter struct {
 }
 
 func (w *challengeWriter) WriteHeader(code int) {
-	if code == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
+	if code == http.StatusUnauthorized {
+		if w.Header().Get("WWW-Authenticate") == "" {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+		}
+		w.Header().Set("Connection", "close")
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
