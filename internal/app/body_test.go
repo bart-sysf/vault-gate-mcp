@@ -124,3 +124,48 @@ func TestUnauthenticatedBodyNotRead(t *testing.T) {
 		t.Errorf("status = %d, want 401", resp.StatusCode)
 	}
 }
+
+// TestRejectedRequestReleasesConnection checks that a rejected /mcp request
+// whose body stalls gets its answer at once and that the server closes the
+// connection within the body deadline instead of waiting for the body.
+func TestRejectedRequestReleasesConnection(t *testing.T) {
+	a, _ := syncedApp(t, mcpConfig(t, ""))
+	a.bodyTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(a.buildHandler())
+	defer srv.Close()
+
+	for name, tc := range map[string]struct {
+		header string
+		want   int
+	}{
+		"no token":       {"", http.StatusUnauthorized},
+		"foreign origin": {"Origin: https://evil.example\r\nAuthorization: Bearer " + tokenB + "\r\n", http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := io.WriteString(conn, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"+
+				tc.header+"Content-Length: 1000\r\n\r\n{"); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+			br := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Fatalf("no response within 1s: %v", err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := br.ReadByte(); err != io.EOF {
+				t.Errorf("connection not closed by the server within 2s: %v", err)
+			}
+		})
+	}
+}

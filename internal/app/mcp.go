@@ -71,7 +71,7 @@ func (a *App) buildHandler() http.Handler {
 			MaxRequestBodyBytes: maxRequestBodyBytes,
 			Logger:              a.log,
 		})
-		mux.Handle("/mcp", originCheck(a.cfg.Server.AllowedOrigins, a.bearerChain(mcpHandler)))
+		mux.Handle("/mcp", bodyDeadline(a.bodyTimeout, originCheck(a.cfg.Server.AllowedOrigins, a.bearerChain(mcpHandler))))
 	}
 	return mux
 }
@@ -112,6 +112,7 @@ func originCheck(allowed []string, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" && !set[origin] {
+			w.Header().Set("Connection", "close") // don't wait for the unread body
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}

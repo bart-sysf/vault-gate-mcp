@@ -63,5 +63,5 @@ func clientName(r *http.Request) string {
 func (a *App) bearerChain(next http.Handler) http.Handler {
 	bearer := auth.RequireBearerToken(a.verifyToken, &auth.RequireBearerTokenOptions{})
 	return challenge(bearer(limitPerClient(maxConcurrentPerClient, clientName, a.log,
-		readBodyWithin(bodyReadTimeout, maxRequestBodyBytes+1, next))))
+		readBodyWithin(a.bodyTimeout, maxRequestBodyBytes+1, next))))
 }

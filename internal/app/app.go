@@ -48,6 +48,7 @@ type App struct {
 	probe           bool // at least one client can write
 	handler         http.Handler
 	shutdownTimeout time.Duration
+	bodyTimeout     time.Duration // read deadline of an /mcp request body
 	syncDone        chan struct{}
 	servers         map[string]*mcp.Server // by client name
 	tokens          []clientToken
@@ -212,6 +213,7 @@ func build(cfg *config.Config, log *slog.Logger, version string, newStorage func
 		caps:            caps,
 		probe:           probe,
 		shutdownTimeout: ShutdownTimeout,
+		bodyTimeout:     bodyReadTimeout,
 	}
 	if err := a.buildServers(version); err != nil {
 		_ = lc.close()
