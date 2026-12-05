@@ -213,11 +213,43 @@ func (s *S3) Put(ctx context.Context, key string, data []byte, opts PutOptions) 
 	if opts.ContentType != "" {
 		in.ContentType = aws.String(opts.ContentType)
 	}
-	out, err := s.client.PutObject(ctx, in)
+	if opts.IfNoneMatch {
+		in.IfNoneMatch = aws.String("*")
+	}
+	if opts.IfMatch != "" {
+		in.IfMatch = aws.String(opts.IfMatch)
+	}
+	// One attempt: a retried PUT after a lost response could hide whether
+	// the first one was applied.
+	out, err := s.client.PutObject(ctx, in, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
-		return "", wrapErr("put", key, err)
+		return "", putErr(key, err)
 	}
 	return aws.ToString(out.ETag), nil
+}
+
+// putErr maps a PutObject error by HTTP status, because S3-compatible
+// backends vary in their error codes.
+func putErr(key string, err error) error {
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) {
+		switch code := re.HTTPStatusCode(); code {
+		case http.StatusPreconditionFailed:
+			return fmt.Errorf("storage: put %q: %w", key, ErrPreconditionFailed)
+		case http.StatusConflict:
+			return fmt.Errorf("storage: put %q: %w", key, ErrConditionalConflict)
+		case http.StatusNotFound:
+			return fmt.Errorf("storage: put %q: %w", key, ErrNotFound)
+		default:
+			return fmt.Errorf("storage: put %q: %w", key, &StatusError{Code: code, Err: err})
+		}
+	}
+	var nf *types.NotFound
+	var nsk *types.NoSuchKey
+	if errors.As(err, &nf) || errors.As(err, &nsk) {
+		return fmt.Errorf("storage: put %q: %w", key, ErrNotFound)
+	}
+	return fmt.Errorf("storage: put %q: %w", key, err)
 }
 
 func wrapErr(op, key string, err error) error {
