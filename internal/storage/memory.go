@@ -27,6 +27,10 @@ type Memory struct {
 	putErr   error
 	putApply bool
 	putHook  func()
+	// offline fails every operation while set; offlineAfterPut is the error
+	// the next Put fails with after storing its object.
+	offline         error
+	offlineAfterPut error
 }
 
 type memObject struct {
@@ -108,12 +112,20 @@ func (m *Memory) OnNextPut(fn func()) {
 
 // SetOffline makes every List, Get, Head and Put fail with err, without
 // effect, until SetOffline(nil).
-func (m *Memory) SetOffline(err error) {} // TODO: stub
+func (m *Memory) SetOffline(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.offline = err
+}
 
 // OfflineAfterNextPut makes the next Put store its object and then fail with
 // err, and leaves Memory offline with err afterwards, as if the connection
 // dropped after the request reached the storage.
-func (m *Memory) OfflineAfterNextPut(err error) {} // TODO: stub
+func (m *Memory) OfflineAfterNextPut(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.offlineAfterPut = err
+}
 
 // Delete removes key.
 func (m *Memory) Delete(key string) {
@@ -185,6 +197,11 @@ func (m *Memory) Calls() []string {
 func (m *Memory) List(ctx context.Context, prefix string, fn func(Object) error) error {
 	m.mu.Lock()
 	m.calls = append(m.calls, "List")
+	if m.offline != nil {
+		err := m.offline
+		m.mu.Unlock()
+		return fmt.Errorf("storage: list %q: %w", prefix, err)
+	}
 	var keys []string
 	for k := range m.objects {
 		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
@@ -225,6 +242,11 @@ func (m *Memory) Get(ctx context.Context, key string, maxBytes int64) ([]byte, O
 	m.mu.Lock()
 	m.calls = append(m.calls, "Get")
 	m.gets++
+	if m.offline != nil {
+		err := m.offline
+		m.mu.Unlock()
+		return nil, ObjectInfo{}, fmt.Errorf("storage: get %q: %w", key, err)
+	}
 	block := m.blocked[key]
 	m.mu.Unlock()
 	if block != nil {
@@ -257,6 +279,9 @@ func (m *Memory) Head(ctx context.Context, key string) (ObjectInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "Head")
+	if m.offline != nil {
+		return ObjectInfo{}, fmt.Errorf("storage: head %q: %w", key, m.offline)
+	}
 	o, ok := m.objects[key]
 	if !ok {
 		return ObjectInfo{}, fmt.Errorf("storage: head %q: %w", key, ErrNotFound)
@@ -279,8 +304,16 @@ func (m *Memory) put(key string, data []byte, opts PutOptions) (string, func(), 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "Put")
+	if m.offline != nil {
+		return "", nil, fmt.Errorf("storage: put %q: %w", key, m.offline)
+	}
 	failErr, failApply := m.putErr, m.putApply
 	m.putErr, m.putApply = nil, false
+	if m.offlineAfterPut != nil {
+		// The object reaches the storage, then the connection drops.
+		failErr, failApply = m.offlineAfterPut, true
+		m.offline, m.offlineAfterPut = m.offlineAfterPut, nil
+	}
 	if failErr != nil && !failApply {
 		return "", nil, fmt.Errorf("storage: put %q: %w", key, failErr)
 	}
