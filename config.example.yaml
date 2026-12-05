@@ -48,6 +48,9 @@ storage:
   max_retries: 3
   # Conditional-write support of the backend: auto (detect at startup),
   # none, create (If-None-Match only) or full (If-None-Match and If-Match).
+  # With auto and a client that can write, the server probes the backend and
+  # writes the marker object <prefix>.vault-gate-mcp/conditional-probe.
+  # Declare the value to skip the probe.
   conditional_writes: auto
 
 mirror:
@@ -95,13 +98,16 @@ clients:
     token_env: AGENT_MCP_TOKEN
     # token_file: /run/secrets/agent_mcp_token
     permissions:
-      # Vault-relative path patterns the client may read, write, or never
-      # access. Deny always wins.
+      # Vault-relative path patterns the client may read, create notes in,
+      # or never access. Deny always wins.
       read:
         - "**"
       write: []
       deny: []
-      # read_only, create_only, guarded or conditional.
+      # read_only, create_only, guarded or conditional. Any mode but
+      # read_only, with write patterns, gives the client create_note and
+      # propose_note_update. For now guarded and conditional act like
+      # create_only.
       write_mode: read_only
       # Tools the client may call; empty means all tools.
       tools: []
