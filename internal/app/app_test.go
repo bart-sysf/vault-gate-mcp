@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/bart-sysf/vault-gate-mcp/internal/config"
+	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/lock"
 	"github.com/bart-sysf/vault-gate-mcp/internal/storage"
 )
@@ -248,6 +250,52 @@ func TestRebuildIndex(t *testing.T) {
 		t.Fatalf("RebuildIndex = %d, %v", n, err)
 	}
 	if !strings.Contains(logs.String(), `"msg":"index rebuilt","notes":2`) {
+		t.Errorf("logs = %s", logs.String())
+	}
+}
+
+func TestUpgradeReindexesMetadata(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t)
+	if err := EnsureDirs(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("# Note\n#upgraded\n")
+	if err := os.WriteFile(filepath.Join(cfg.Mirror.Directory, "a.md"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An index as an M5 binary left it after migration 0004: the row exists,
+	// its metadata does not.
+	idx, err := index.Open(ctx, cfg.Index.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := index.Note{Path: "a.md", ContentHash: index.ContentHash(data), SizeBytes: int64(len(data)), RemoteETag: `"e"`,
+		RemoteLastModified: "2026-12-04T10:00:00Z", RemoteSize: int64(len(data)), SyncState: index.StateSynced}
+	if err := idx.UpsertNote(ctx, n, string(data)); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"UPDATE notes SET metadata_version = 0", "DELETE FROM note_tags"} {
+		if _, err := idx.DB().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx.Close()
+
+	a, logs, st := newAppWith(t, cfg, storage.NewMemory())
+	defer a.Close()
+	if st.Gets() != 0 {
+		t.Errorf("startup fetched %d objects", st.Gets())
+	}
+	m, err := a.local.idx.NoteMeta(ctx, "a.md")
+	if err != nil || !reflect.DeepEqual(m.Tags, []string{"upgraded"}) {
+		t.Errorf("tags = %q, %v", m.Tags, err)
+	}
+	row, err := a.local.idx.NoteByPath(ctx, "a.md")
+	if err != nil || row.MetadataVersion != index.MetadataVersion || row.RemoteETag != `"e"` || row.SyncState != index.StateSynced {
+		t.Errorf("row = %+v, %v", row, err)
+	}
+	if !strings.Contains(logs.String(), `"reindexed":1`) {
 		t.Errorf("logs = %s", logs.String())
 	}
 }

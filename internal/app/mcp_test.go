@@ -77,8 +77,8 @@ func syncedApp(t *testing.T, cfg *config.Config) (*App, *syncedBuffer) {
 	st := storage.NewMemory()
 	for p, body := range map[string]string{
 		"Inbox/a.md":        "alpha\n",
-		"Projects/Plan.md":  "# Plan\n",
-		"Private/secret.md": "secret\n",
+		"Projects/Plan.md":  "# Plan\n\nShip it. #project\n",
+		"Private/secret.md": "secret #hidden\n",
 	} {
 		st.Set(p, []byte(body), time.Now())
 	}
@@ -134,6 +134,12 @@ func toolText(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 		t.Fatal(err)
 	}
 	return res.Content[0].(*mcp.TextContent).Text
+}
+
+// jsonEqual reports whether two JSON texts hold the same value.
+func jsonEqual(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}`
@@ -198,8 +204,14 @@ func TestMCPClientIdentity(t *testing.T) {
 	}
 
 	beta := connect(t, srv.URL+"/mcp", tokenB)
-	if got := toolNames(t, beta); len(got) != 6 {
+	if got := toolNames(t, beta); len(got) != 12 {
 		t.Errorf("beta tools = %q", got)
+	}
+	if got := toolText(t, beta, "get_note_outline", map[string]any{"path": "Projects/Plan.md"}); !jsonEqual(got, `{"headings":[{"level":1,"text":"Plan","line":1}],"truncated":false,"stale":false}`) {
+		t.Errorf("beta outline: %s", got)
+	}
+	if got := toolText(t, beta, "list_tags", nil); !jsonEqual(got, `{"tags":[{"tag":"project","note_count":1}],"truncated":false,"stale":false}`) {
+		t.Errorf("beta tags: %s", got)
 	}
 	if got := toolText(t, beta, "read_note", map[string]any{"path": "Projects/Plan.md"}); !strings.Contains(got, `"title":"Plan"`) {
 		t.Errorf("beta Projects: %s", got)
