@@ -1,5 +1,6 @@
 // Package mcpserver builds the MCP server of one client: the read tools,
-// filtered by the client's policy before any paging or limit.
+// filtered by the client's policy before any paging or limit, and the
+// create-only write tools for clients that may write.
 package mcpserver
 
 import (
@@ -13,6 +14,7 @@ import (
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/mirror"
 	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
+	"github.com/bart-sysf/vault-gate-mcp/internal/writer"
 )
 
 // Name is the MCP implementation name.
@@ -26,6 +28,7 @@ type Deps struct {
 	Now          func() time.Time
 	PollInterval time.Duration
 	Log          *slog.Logger
+	Writer       *writer.Writer // nil disables the write tools
 }
 
 type server struct {
@@ -44,8 +47,18 @@ func readOnly() *mcp.ToolAnnotations {
 	}
 }
 
+func writeAnnotations() *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    false,
+		IdempotentHint:  false,
+		DestructiveHint: boolPtr(false),
+		OpenWorldHint:   boolPtr(false),
+	}
+}
+
 // New returns the MCP server of the client with policy p. It registers the
-// read tools that p grants. instructions may be empty.
+// read tools that p grants, and the write tools when p may create notes and a
+// writer is given. instructions may be empty.
 func New(p *policy.Policy, instructions, version string, d Deps) *mcp.Server {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -55,12 +68,16 @@ func New(p *policy.Policy, instructions, version string, d Deps) *mcp.Server {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
-	addTool(ms, s, "list_notes", "List the notes you can read, in path order, optionally below a folder. Pages with next_cursor.", s.listNotes)
-	addTool(ms, s, "list_folders", "List the folders that hold notes you can read, with note counts.", s.listFolders)
-	addTool(ms, s, "read_note", "Read one note's Markdown content and revision.", s.readNote)
-	addTool(ms, s, "read_notes", "Read up to 20 notes at once; each path gets a note or an error.", s.readNotes)
-	addTool(ms, s, "search_notes", "Full-text search over the notes you can read, best match first, with snippets.", s.searchNotes)
-	addTool(ms, s, "get_vault_status", "Report whether the vault is synchronized and how many notes you can read.", s.vaultStatus)
+	addTool(ms, s, "list_notes", "List the notes you can read, in path order, optionally below a folder. Pages with next_cursor.", readOnly(), s.listNotes)
+	addTool(ms, s, "list_folders", "List the folders that hold notes you can read, with note counts.", readOnly(), s.listFolders)
+	addTool(ms, s, "read_note", "Read one note's Markdown content and revision.", readOnly(), s.readNote)
+	addTool(ms, s, "read_notes", "Read up to 20 notes at once; each path gets a note or an error.", readOnly(), s.readNotes)
+	addTool(ms, s, "search_notes", "Full-text search over the notes you can read, best match first, with snippets.", readOnly(), s.searchNotes)
+	addTool(ms, s, "get_vault_status", "Report whether the vault is synchronized and how many notes you can read.", readOnly(), s.vaultStatus)
+	if p.CanCreate() && d.Writer != nil {
+		addTool(ms, s, "create_note", "Create a new note. Never overwrites: with path it fails if the note exists; otherwise the server picks a unique name from folder and title.", writeAnnotations(), s.createNote)
+		addTool(ms, s, "propose_note_update", "Propose a change to an existing note as a new proposal note; the target itself is not changed.", writeAnnotations(), s.proposeNoteUpdate)
+	}
 	return ms
 }
 
@@ -81,11 +98,11 @@ func (c *call) denied(path string) {
 type handler[In, Out any] func(ctx context.Context, c *call, in In) (Out, *ToolError)
 
 // addTool registers a granted tool with the readiness gate and call logging.
-func addTool[In, Out any](ms *mcp.Server, s *server, name, desc string, h handler[In, Out]) {
+func addTool[In, Out any](ms *mcp.Server, s *server, name, desc string, ann *mcp.ToolAnnotations, h handler[In, Out]) {
 	if !s.p.Grants(name) {
 		return
 	}
-	mcp.AddTool(ms, &mcp.Tool{Name: name, Description: desc, Annotations: readOnly()},
+	mcp.AddTool(ms, &mcp.Tool{Name: name, Description: desc, Annotations: ann},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 			start := time.Now()
 			c := &call{s: s, tool: name}

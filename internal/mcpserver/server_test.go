@@ -21,6 +21,7 @@ import (
 	"github.com/bart-sysf/vault-gate-mcp/internal/index"
 	"github.com/bart-sysf/vault-gate-mcp/internal/mirror"
 	"github.com/bart-sysf/vault-gate-mcp/internal/policy"
+	"github.com/bart-sysf/vault-gate-mcp/internal/writer"
 )
 
 type syncedBuffer struct {
@@ -49,6 +50,7 @@ type env struct {
 	logs  *syncedBuffer
 	ready bool
 	now   time.Time
+	w     *writer.Writer // nil: no write tools
 }
 
 var testNotes = map[string]string{
@@ -110,7 +112,7 @@ func (e *env) session(p *policy.Policy) *mcp.ClientSession {
 	srv := New(p, "", "test", Deps{
 		Index: e.idx, Mirror: e.mir, Ready: func() bool { return e.ready },
 		Now: func() time.Time { return e.now }, PollInterval: 30 * time.Second,
-		Log: slog.New(slog.NewJSONHandler(e.logs, nil)),
+		Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Writer: e.w,
 	})
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
