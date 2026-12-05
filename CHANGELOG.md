@@ -1,3 +1,22 @@
+# [1.2.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.1.0...v1.2.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* review follow-ups for guarded updates ([186daa6](https://github.com/bart-sysf/vault-gate-mcp/commit/186daa6e4202db8438668a44c28fd549dc2c8431))
+
+
+### Features
+
+* add append and edit content rules for note updates ([3d3e817](https://github.com/bart-sysf/vault-gate-mcp/commit/3d3e817c6120f293844c2f39b5ca51ffe84a432c))
+* add append_note, edit_note and replace_note MCP tools ([fd0bab3](https://github.com/bart-sysf/vault-gate-mcp/commit/fd0bab3a775e1071f6c553f74240a2d2b5c46f65))
+* add base_hash to the operation journal (migration 0003) ([d978a53](https://github.com/bart-sysf/vault-gate-mcp/commit/d978a53f1161cf3881d5b263a0fa1db5155615a2))
+* add CanUpdate and WriteMode to the client policy ([966d321](https://github.com/bart-sysf/vault-gate-mcp/commit/966d3213fe7df01982abb95033a5a0e3092b7d94))
+* add the history command to list backups, pending and conflict copies ([37866ee](https://github.com/bart-sysf/vault-gate-mcp/commit/37866ee6f1ff50aae7c686cef014c0be097f80f1))
+* guarded and conditional note updates in the writer ([91ffbd5](https://github.com/bart-sysf/vault-gate-mcp/commit/91ffbd57f0487c7b8e1554c7d15cb4bcb53742c3))
+* reject conditional write mode without conditional overwrites ([3c61213](https://github.com/bart-sysf/vault-gate-mcp/commit/3c612132caff49f97929d0ab3f6ff8a405fd560d))
+* store backup, pending and conflict records in the history directory ([fe435f6](https://github.com/bart-sysf/vault-gate-mcp/commit/fe435f6847058203bad4283a4b6211ebfb9a5c8e))
+
 # [1.1.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.0.0...v1.1.0) (2026-12-05)
 
 
