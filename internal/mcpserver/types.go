@@ -126,7 +126,7 @@ type StatusOut struct {
 
 // CreateNoteIn is the input of create_note.
 type CreateNoteIn struct {
-	Path    string `json:"path,omitempty" jsonschema:"exact vault-relative path of a note that must not exist yet, for example Projects/Garage.md; omit to generate a name from folder and title"`
+	Path    string `json:"path,omitempty" jsonschema:"exact vault-relative path of a note that must not exist yet, for example Projects/Plan.md; omit to generate a name from folder and title"`
 	Folder  string `json:"folder,omitempty" jsonschema:"folder for a generated name, empty for the vault root"`
 	Title   string `json:"title,omitempty" jsonschema:"title for a generated name; the server appends a unique suffix"`
 	Content string `json:"content" jsonschema:"Markdown content of the new note"`
