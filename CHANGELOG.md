@@ -1,3 +1,24 @@
+# [1.1.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.0.0...v1.1.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* reject creating a note at a path that is a folder of existing notes ([666d7d6](https://github.com/bart-sysf/vault-gate-mcp/commit/666d7d6ec5f702e6ed6bc436858c8630e54fe5dd))
+* review follow-ups for create-only writes ([ad69112](https://github.com/bart-sysf/vault-gate-mcp/commit/ad691128f31cca200fb66c2653fe47a193e8c774))
+* test the sibling-prefix case and folder-before-size order ([cc373d1](https://github.com/bart-sysf/vault-gate-mcp/commit/cc373d1ee76b4e4a3a6bfea87e3e7c10278b67e7))
+
+
+### Features
+
+* create_note and propose_note_update MCP tools ([1b49b9b](https://github.com/bart-sysf/vault-gate-mcp/commit/1b49b9bd8f82dffeee12a74939b6ca4e0f0238b7))
+* document create-only writes ([eb7d790](https://github.com/bart-sysf/vault-gate-mcp/commit/eb7d790f9511d6d506278d718de890b62640156f))
+* operation journal in index migration 0002 ([a274e19](https://github.com/bart-sysf/vault-gate-mcp/commit/a274e1922613049da5b26d787fbc4ad820994b67))
+* policy CanWrite and CanCreate ([6f40a0c](https://github.com/bart-sysf/vault-gate-mcp/commit/6f40a0c695095a160d41721c007a97ac44969f8f))
+* single-attempt conditional Put, Memory conditions and the conditional-write probe ([8bb0411](https://github.com/bart-sysf/vault-gate-mcp/commit/8bb04110d3bc1fb9030dc4efc1fb0d02f092ffa5))
+* syncer ApplyLocal and after-poll hook ([991f990](https://github.com/bart-sysf/vault-gate-mcp/commit/991f9904bc17bbf2a5589baf4f8f7df9b77acaf1))
+* wire the writer, capability probe and write tools into the app ([0332839](https://github.com/bart-sysf/vault-gate-mcp/commit/0332839c9567dad693a5ded3478167f7b9a8698e))
+* writer package for create-only, journaled note creation ([d02fc4b](https://github.com/bart-sysf/vault-gate-mcp/commit/d02fc4bcb3c237aefec16bdc909c067b1c81d644))
+
 # 1.0.0 (2026-12-04)
 
 
