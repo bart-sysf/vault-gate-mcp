@@ -51,8 +51,8 @@ func TestMigrateEmptyFileAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open M1 database: %v", err)
 	}
-	if v := schemaVersion(t, x.DB()); v != 2 || SchemaVersion() != 2 {
-		t.Errorf("version = %d (binary %d), want 2", v, SchemaVersion())
+	if v := schemaVersion(t, x.DB()); v != 3 || SchemaVersion() != 3 {
+		t.Errorf("version = %d (binary %d), want 3", v, SchemaVersion())
 	}
 	for _, table := range []string{"notes", "notes_fts", "skipped_objects", "sync_status", "operations"} {
 		var n int
@@ -64,24 +64,24 @@ func TestMigrateEmptyFileAndReopen(t *testing.T) {
 
 	x, err = Open(ctx, p)
 	if err != nil {
-		t.Fatalf("re-open at version 2: %v", err)
+		t.Fatalf("re-open at version 3: %v", err)
 	}
 	var rows int
 	_ = x.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&rows)
-	if rows != 2 {
-		t.Errorf("schema_migrations rows = %d, want 2", rows)
+	if rows != 3 {
+		t.Errorf("schema_migrations rows = %d, want 3", rows)
 	}
 	x.Close()
 }
 
 func TestFutureSchemaVersionFails(t *testing.T) {
 	x, p := openTest(t)
-	if _, err := x.DB().Exec("INSERT INTO schema_migrations (version, applied_at) VALUES (3, 'x')"); err != nil {
+	if _, err := x.DB().Exec("INSERT INTO schema_migrations (version, applied_at) VALUES (4, 'x')"); err != nil {
 		t.Fatal(err)
 	}
 	x.Close()
 	_, err := Open(context.Background(), p)
-	want := "index: schema version 3 is newer than this binary supports (2)"
+	want := "index: schema version 4 is newer than this binary supports (3)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}

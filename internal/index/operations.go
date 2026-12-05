@@ -18,16 +18,18 @@ const (
 
 // Operation is one journaled write attempt.
 type Operation struct {
-	ID, Client, Tool, Path, ContentHash, State, Error string
-	CreatedAt, UpdatedAt                              time.Time
+	ID, Client, Tool, Path, ContentHash string
+	BaseHash                            string // revision an update was based on; "" for creates
+	State, Error                        string
+	CreatedAt, UpdatedAt                time.Time
 }
 
 // InsertOperation adds op to the journal.
 func (x *Index) InsertOperation(ctx context.Context, op Operation) error {
 	_, err := x.db.ExecContext(ctx, `INSERT INTO operations
-  (id, client, tool, path, content_hash, state, error, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		op.ID, op.Client, op.Tool, op.Path, op.ContentHash, op.State, op.Error,
+  (id, client, tool, path, content_hash, base_hash, state, error, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		op.ID, op.Client, op.Tool, op.Path, op.ContentHash, op.BaseHash, op.State, op.Error,
 		formatTime(op.CreatedAt), formatTime(op.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("index: insert operation: %w", err)
@@ -50,7 +52,7 @@ func (x *Index) SetOperationState(ctx context.Context, id, state, errText string
 
 // OperationsByState returns the operations in state, oldest first.
 func (x *Index) OperationsByState(ctx context.Context, state string) ([]Operation, error) {
-	rows, err := x.db.QueryContext(ctx, `SELECT id, client, tool, path, content_hash, state, error, created_at, updated_at
+	rows, err := x.db.QueryContext(ctx, `SELECT id, client, tool, path, content_hash, base_hash, state, error, created_at, updated_at
   FROM operations WHERE state = ?`, state)
 	if err != nil {
 		return nil, fmt.Errorf("index: operations by state: %w", err)
@@ -60,7 +62,7 @@ func (x *Index) OperationsByState(ctx context.Context, state string) ([]Operatio
 	for rows.Next() {
 		var op Operation
 		var created, updated string
-		if err := rows.Scan(&op.ID, &op.Client, &op.Tool, &op.Path, &op.ContentHash, &op.State, &op.Error, &created, &updated); err != nil {
+		if err := rows.Scan(&op.ID, &op.Client, &op.Tool, &op.Path, &op.ContentHash, &op.BaseHash, &op.State, &op.Error, &created, &updated); err != nil {
 			return nil, fmt.Errorf("index: operations by state: %w", err)
 		}
 		if op.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
