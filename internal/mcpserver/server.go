@@ -84,6 +84,12 @@ func New(p *policy.Policy, instructions, version string, d Deps) *mcp.Server {
 	addTool(ms, s, "read_note", "Read one note's Markdown content and revision.", readOnly(), s.readNote)
 	addTool(ms, s, "read_notes", "Read up to 20 notes at once; each path gets a note or an error.", readOnly(), s.readNotes)
 	addTool(ms, s, "search_notes", "Full-text search over the notes you can read, best match first, with snippets.", readOnly(), s.searchNotes)
+	addTool(ms, s, "get_note_metadata", "Read a note's frontmatter (as JSON), aliases and tags without its content.", readOnly(), s.getNoteMetadata)
+	addTool(ms, s, "get_note_outline", "List a note's headings with level and line number, in document order.", readOnly(), s.getNoteOutline)
+	addTool(ms, s, "get_outgoing_links", "List a note's wikilinks, embeds and Markdown links, each resolved to a note you can read, unresolved, or ambiguous.", readOnly(), s.getOutgoingLinks)
+	addTool(ms, s, "get_backlinks", "List the links in notes you can read that point to this note.", readOnly(), s.getBacklinks)
+	addTool(ms, s, "list_tags", "List the tags of the notes you can read with note counts, optionally below a tag prefix.", readOnly(), s.listTags)
+	addTool(ms, s, "list_tasks", "List Markdown task checkboxes in the notes you can read, open ones by default. Pages with next_cursor.", readOnly(), s.listTasks)
 	addTool(ms, s, "get_vault_status", "Report whether the vault is synchronized and how many notes you can read.", readOnly(), s.vaultStatus)
 	if p.CanCreate() && d.Writer != nil {
 		addTool(ms, s, "create_note", "Create a new note. Never overwrites: with path it fails if the note exists; otherwise the server picks a unique name from folder and title.", writeAnnotations(), s.createNote)

@@ -14,7 +14,7 @@ The server is backend- and client-neutral: it targets any S3-compatible object s
 | M3 | Read-only MCP server | An authenticated MCP client can list, read and search permitted notes | Done |
 | M4 | Create-only writes | Clients create new notes and update proposals in permitted folders | Done |
 | M5 | Guarded updates | Existing notes can be changed safely under an explicit write mode | Done |
-| M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Planned |
+| M6 | Obsidian metadata | Frontmatter, tags, links, backlinks, outlines and tasks are queryable | Done |
 | M7 | Hardening and release | Definition of done met; ready to publish as open source | Planned |
 
 ### M0 — Compatibility research
@@ -68,9 +68,10 @@ This is the first milestone worth deploying.
 
 ### M6 — Obsidian metadata
 
-- Frontmatter, aliases, tags, headings, wikilinks, Markdown links and tasks, ignoring fenced code blocks.
-- Link resolution that keeps ambiguous links ambiguous.
-- `get_note_metadata`, `get_note_outline`, `get_backlinks`, `get_outgoing_links`, `list_tags`, `list_tasks`, and tag and folder filters on `search_notes`, all permission-filtered.
+- Frontmatter, aliases, tags, headings, wikilinks, Markdown links and tasks, ignoring fenced code blocks, inline code and `%%` comments.
+- Link resolution that keeps ambiguous links ambiguous and treats unreadable notes as nonexistent.
+- `get_note_metadata`, `get_note_outline`, `get_backlinks`, `get_outgoing_links`, `list_tags`, `list_tasks`, and a tag filter on `search_notes`, all permission-filtered.
+- Migration `0004`; the first start after the upgrade re-extracts metadata from the mirror.
 
 ### M7 — Hardening and release
 

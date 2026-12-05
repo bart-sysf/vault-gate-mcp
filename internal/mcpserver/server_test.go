@@ -438,7 +438,7 @@ func TestSearchNotes(t *testing.T) {
 	e.put("Private/lives.md", "lives lives lives lives\n")
 	e.put("Inbox/lives.md", "it lives somewhere in a long sentence about many other things\n")
 	var first string
-	if err := e.idx.SearchEach(context.Background(), `"lives"`, "", func(h index.Hit) bool { first = h.Path; return false }); err != nil || first != "Private/lives.md" {
+	if err := e.idx.SearchEach(context.Background(), `"lives"`, "", nil, func(h index.Hit) bool { first = h.Path; return false }); err != nil || first != "Private/lives.md" {
 		t.Fatalf("unfiltered best match = %q, %v; the test needs the denied note first", first, err)
 	}
 	out, _ = decode[SearchOut](t, cs, "search_notes", map[string]any{"query": "lives", "limit": 1})
@@ -520,7 +520,8 @@ func TestToolsAndAnnotations(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"get_vault_status", "list_folders", "list_notes", "read_note", "read_notes", "search_notes"}
+	want := []string{"get_backlinks", "get_note_metadata", "get_note_outline", "get_outgoing_links", "get_vault_status",
+		"list_folders", "list_notes", "list_tags", "list_tasks", "read_note", "read_notes", "search_notes"}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("tools = %q", names)
 	}
@@ -528,17 +529,35 @@ func TestToolsAndAnnotations(t *testing.T) {
 	only := policy.New(config.Client{Name: "x", Permissions: config.Permissions{Read: []string{"**"}, Tools: []string{"read_note", "get_backlinks"}}})
 	cs := e.session(only)
 	res, err = cs.ListTools(context.Background(), nil)
-	if err != nil || len(res.Tools) != 1 || res.Tools[0].Name != "read_note" {
-		t.Errorf("granted read_note only: %+v, %v", res, err)
+	if err != nil || len(res.Tools) != 2 || res.Tools[0].Name == res.Tools[1].Name {
+		t.Errorf("granted read_note and get_backlinks: %+v, %v", res, err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "read_note" && tool.Name != "get_backlinks" {
+			t.Errorf("ungranted tool %s listed", tool.Name)
+		}
 	}
 	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_notes", Arguments: map[string]any{}}); err == nil {
 		t.Error("calling an ungranted tool succeeded")
 	}
 
-	none := policy.New(config.Client{Name: "y", Permissions: config.Permissions{Tools: []string{"get_backlinks"}}})
+	// create_note is granted but not registered under the default write_mode.
+	none := policy.New(config.Client{Name: "y", Permissions: config.Permissions{Tools: []string{"create_note"}}})
 	res, err = e.session(none).ListTools(context.Background(), nil)
 	if err != nil || len(res.Tools) != 0 {
 		t.Errorf("no granted tools: %+v, %v", res, err)
+	}
+
+	noTasks := policy.New(config.Client{Name: "z", Permissions: config.Permissions{Read: []string{"**"},
+		Tools: []string{"list_tags", "get_note_outline"}}})
+	res, err = e.session(noTasks).ListTools(context.Background(), nil)
+	if err != nil || len(res.Tools) != 2 {
+		t.Errorf("without list_tasks: %+v, %v", res, err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name == "list_tasks" {
+			t.Error("list_tasks listed without a grant")
+		}
 	}
 }
 

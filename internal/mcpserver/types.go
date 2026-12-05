@@ -91,10 +91,11 @@ type ReadNotesOut struct {
 
 // SearchIn is the input of search_notes.
 type SearchIn struct {
-	Query  string `json:"query" jsonschema:"words (all required), \"quoted phrases\" and prefix* terms"`
-	Folder string `json:"folder,omitempty" jsonschema:"only search below this folder"`
-	In     string `json:"in,omitempty" jsonschema:"all or title"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"maximum results, 1-50 (default 10)"`
+	Query  string   `json:"query,omitempty" jsonschema:"words (all required), \"quoted phrases\" and prefix* terms; may be empty when tags are given"`
+	Folder string   `json:"folder,omitempty" jsonschema:"only search below this folder"`
+	In     string   `json:"in,omitempty" jsonschema:"all or title"`
+	Limit  int      `json:"limit,omitempty" jsonschema:"maximum results, 1-50 (default 10)"`
+	Tags   []string `json:"tags,omitempty" jsonschema:"only notes with all these tags (nested tags included), at most 10; query may be empty when tags are given"`
 }
 
 // SearchResult is one search hit.
@@ -182,4 +183,118 @@ type UpdateOut struct {
 	AtomicUpdate     bool   `json:"atomic_update"`
 	OperationID      string `json:"operation_id"`
 	Changed          bool   `json:"changed"`
+}
+
+// NotePathIn is the input of the note metadata tools.
+type NotePathIn struct {
+	Path string `json:"path" jsonschema:"vault-relative note path, for example Projects/Plan.md"`
+}
+
+// NoteMetadataOut is the output of get_note_metadata.
+type NoteMetadataOut struct {
+	Path             string         `json:"path"`
+	Title            string         `json:"title"`
+	Revision         string         `json:"revision"`
+	Frontmatter      map[string]any `json:"frontmatter"`
+	FrontmatterError string         `json:"frontmatter_error,omitempty"`
+	Aliases          []string       `json:"aliases"`
+	Tags             []string       `json:"tags"`
+	Stale            bool           `json:"stale"`
+}
+
+// OutlineHeading is one heading of a note.
+type OutlineHeading struct {
+	Level int    `json:"level"`
+	Text  string `json:"text"`
+	Line  int    `json:"line"`
+}
+
+// NoteOutlineOut is the output of get_note_outline.
+type NoteOutlineOut struct {
+	Headings  []OutlineHeading `json:"headings"`
+	Truncated bool             `json:"truncated"`
+	Stale     bool             `json:"stale"`
+}
+
+// OutgoingLink is one link of a note with its resolution.
+type OutgoingLink struct {
+	Raw        string   `json:"raw"`
+	Kind       string   `json:"kind"`
+	Embed      bool     `json:"embed"`
+	Target     string   `json:"target"`
+	Subpath    string   `json:"subpath"`
+	Display    string   `json:"display"`
+	Line       int      `json:"line"`
+	Status     string   `json:"status"`
+	Path       string   `json:"path,omitempty"`
+	Candidates []string `json:"candidates,omitempty"`
+}
+
+// OutgoingLinksOut is the output of get_outgoing_links.
+type OutgoingLinksOut struct {
+	Links     []OutgoingLink `json:"links"`
+	Truncated bool           `json:"truncated"`
+	Stale     bool           `json:"stale"`
+}
+
+// Backlink is a link in another note that points to the requested note.
+type Backlink struct {
+	SourcePath  string `json:"source_path"`
+	SourceTitle string `json:"source_title"`
+	Line        int    `json:"line"`
+	Raw         string `json:"raw"`
+	Kind        string `json:"kind"`
+	Embed       bool   `json:"embed"`
+	Ambiguous   bool   `json:"ambiguous"`
+}
+
+// BacklinksOut is the output of get_backlinks.
+type BacklinksOut struct {
+	Backlinks []Backlink `json:"backlinks"`
+	Truncated bool       `json:"truncated"`
+	Stale     bool       `json:"stale"`
+}
+
+// ListTagsIn is the input of list_tags.
+type ListTagsIn struct {
+	Prefix string `json:"prefix,omitempty" jsonschema:"only this tag and its nested tags, for example project"`
+}
+
+// TagCount is one tag with the number of notes that have it.
+type TagCount struct {
+	Tag       string `json:"tag"`
+	NoteCount int    `json:"note_count"`
+}
+
+// ListTagsOut is the output of list_tags.
+type ListTagsOut struct {
+	Tags      []TagCount `json:"tags"`
+	Truncated bool       `json:"truncated"`
+	Stale     bool       `json:"stale"`
+}
+
+// ListTasksIn is the input of list_tasks.
+type ListTasksIn struct {
+	Status string `json:"status,omitempty" jsonschema:"open (default), done or all"`
+	Path   string `json:"path,omitempty" jsonschema:"only tasks in this note"`
+	Folder string `json:"folder,omitempty" jsonschema:"only tasks in notes below this folder"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from a previous call"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"maximum tasks, 1-500 (default 100)"`
+}
+
+// TaskItem is one task checkbox.
+type TaskItem struct {
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Status  string `json:"status"`
+	Done    bool   `json:"done"`
+	Text    string `json:"text"`
+	Heading string `json:"heading"`
+}
+
+// ListTasksOut is the output of list_tasks.
+type ListTasksOut struct {
+	Tasks      []TaskItem `json:"tasks"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+	Stale      bool       `json:"stale"`
 }

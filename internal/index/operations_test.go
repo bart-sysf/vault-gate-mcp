@@ -90,14 +90,14 @@ func TestMigrationAddsOperations(t *testing.T) {
 	ctx := context.Background()
 	x, p := openTest(t)
 	// Turn the database back into a version-1 database with a note.
-	for _, q := range []string{"DROP TABLE operations", "DELETE FROM schema_migrations WHERE version IN (2, 3)"} {
+	undo0004(t, x.DB())
+	for _, q := range []string{"DROP TABLE operations", "DELETE FROM schema_migrations WHERE version IN (2, 3)",
+		`INSERT INTO notes (path, title, folder, content_hash, size_bytes, remote_etag, remote_last_modified, remote_size, indexed_at, sync_state)
+  VALUES ('a.md','a','','h',1,'','',-1,'2026-12-04T10:00:00Z','synced')`,
+		"INSERT INTO notes_fts (rowid, path, title, body) SELECT id, path, title, 'a' FROM notes WHERE path = 'a.md'"} {
 		if _, err := x.DB().Exec(q); err != nil {
 			t.Fatal(err)
 		}
-	}
-	n := Note{Path: "a.md", ContentHash: ContentHash([]byte("a")), SizeBytes: 1, IndexedAt: time.Now(), SyncState: StateSynced}
-	if err := x.UpsertNote(ctx, n, "a"); err != nil {
-		t.Fatal(err)
 	}
 	x.Close()
 
@@ -106,8 +106,8 @@ func TestMigrationAddsOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer x.Close()
-	if v := schemaVersion(t, x.DB()); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := schemaVersion(t, x.DB()); v != 4 {
+		t.Errorf("version = %d, want 4", v)
 	}
 	if _, err := x.NoteByPath(ctx, "a.md"); err != nil {
 		t.Errorf("note lost in migration: %v", err)
@@ -128,6 +128,7 @@ func TestMigrationAddsBaseHash(t *testing.T) {
 	ctx := context.Background()
 	x, p := openTest(t)
 	// Turn the database back into a version-2 database with a create row.
+	undo0004(t, x.DB())
 	for _, q := range []string{"ALTER TABLE operations DROP COLUMN base_hash", "DELETE FROM schema_migrations WHERE version = 3"} {
 		if _, err := x.DB().Exec(q); err != nil {
 			t.Fatal(err)
@@ -144,8 +145,8 @@ func TestMigrationAddsBaseHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer x.Close()
-	if v := schemaVersion(t, x.DB()); v != 3 {
-		t.Errorf("version = %d, want 3", v)
+	if v := schemaVersion(t, x.DB()); v != 4 {
+		t.Errorf("version = %d, want 4", v)
 	}
 	got, err := x.OperationsByState(ctx, OpUncertain)
 	if err != nil || len(got) != 1 || got[0].ID != "op_1" || got[0].BaseHash != "" {

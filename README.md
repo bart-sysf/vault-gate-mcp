@@ -101,7 +101,7 @@ A client with `write_mode` `guarded` or `conditional` and a non-empty `write` li
 
 ## Tools
 
-The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). The write tools, registered only for clients that may write (see [Permissions](#permissions)), create new notes and never change existing ones (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`, `openWorldHint: false`). The update tools change existing notes and are registered only for the `guarded` and `conditional` write modes (`readOnlyHint: false`, `idempotentHint: false`, `openWorldHint: false`; `destructiveHint` is `false` for `append_note` and `true` for `edit_note` and `replace_note`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
+The read tools, including the [Obsidian metadata](#obsidian-metadata) tools, are read-only (`readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`, `openWorldHint: false`). The write tools, registered only for clients that may write (see [Permissions](#permissions)), create new notes and never change existing ones (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`, `openWorldHint: false`). The update tools change existing notes and are registered only for the `guarded` and `conditional` write modes (`readOnlyHint: false`, `idempotentHint: false`, `openWorldHint: false`; `destructiveHint` is `false` for `append_note` and `true` for `edit_note` and `replace_note`). Until the first synchronization completes, every tool except `get_vault_status` returns `INITIAL_SYNC_PENDING`. Outputs that carry `stale: true` come from a mirror that may be out of date: storage was unreachable at the last poll, or no poll has succeeded within three poll intervals.
 
 | Tool | Inputs | Returns |
 |---|---|---|
@@ -109,7 +109,13 @@ The read tools are read-only (`readOnlyHint: true`, `idempotentHint: true`, `des
 | `list_folders` | `parent` (default the root), `recursive` (default `false`) | `folders` (`path`, `note_count` of readable notes below it), at most 1000, `truncated` |
 | `read_note` | `path` | `path`, `title`, `content`, `revision` (`sha256:` of the content), `size_bytes`, `last_modified`, `stale` |
 | `read_notes` | `paths` (1–20 distinct) | `notes`: per path, in input order, a `note` or an `error` (`code`, `message`); at most 4 MiB of content in total, later notes get `CONTENT_TOO_LARGE`; `stale` |
-| `search_notes` | `query` (see [Search syntax](#search-syntax)), `folder`, `in` (`all` or `title`, default `all`), `limit` (1–50, default 10) | `results` (`path`, `title`, `snippet` with matches in `[`…`]`, `revision`) best match first, `stale` |
+| `search_notes` | `query` (see [Search syntax](#search-syntax)), `folder`, `in` (`all` or `title`, default `all`), `tags` (0–10; only notes with every tag or a tag nested below it), `limit` (1–50, default 10) | `results` (`path`, `title`, `snippet` with matches in `[`…`]`, `revision`) best match first, `stale`; with `tags` and an empty `query`, the tagged notes in path order with an empty `snippet` |
+| `get_note_metadata` | `path` | `path`, `title`, `revision`, `frontmatter` (a JSON object, `{}` when none), `frontmatter_error` (only when the frontmatter can't be used), `aliases`, `tags`, `stale` |
+| `get_note_outline` | `path` | `headings` (`level`, `text`, `line`) in document order, at most 1000, `truncated`, `stale` |
+| `get_outgoing_links` | `path` | `links` (`raw`, `kind` `wikilink` or `markdown`, `embed`, `target`, `subpath`, `display`, `line`, `status` `resolved`, `unresolved` or `ambiguous`, plus `path` when resolved or `candidates` when ambiguous) in document order, at most 1000, `truncated`, `stale` |
+| `get_backlinks` | `path` | `backlinks` (`source_path`, `source_title`, `line`, `raw`, `kind`, `embed`, `ambiguous`): the links in notes you can read that resolve to this note, also when they are ambiguous, ordered by source path and position, at most 1000, `truncated`, `stale` |
+| `list_tags` | `prefix` (optional; only that tag and its nested tags) | `tags` (`tag`, `note_count` of readable notes) in tag order, at most 1000, `truncated`, `stale` |
+| `list_tasks` | `status` (`open`, `done` or `all`, default `open`), `path` or `folder` (not both), `cursor`, `limit` (1–500, default 100) | `tasks` (`path`, `line`, `status` (the checkbox character), `done`, `text`, `heading` (the nearest heading above)) ordered by path and line, `next_cursor` when more follow, `stale` |
 | `get_vault_status` | none | `initial_sync_complete`, `last_success_at`, `storage_reachable`, `stale`, `accessible_notes` (notes this client can read) |
 | `create_note` | `content`; either `path` (an exact note path that must not exist yet) or `folder` (default the root) and `title` (at most 1024 bytes) | `path`, `title`, `revision`, `size_bytes`, `atomic_create`, `operation_id` |
 | `propose_note_update` | `target_path`, `target_revision` (the revision you read), `changes` (free-form Markdown), `reason` (at most 1000 bytes), `folder` (writable, empty for the root) | as `create_note`, for the new proposal note; the target is not changed |
@@ -136,6 +142,29 @@ Paths are vault-relative, such as `Projects/Plan.md`; folders have no trailing `
 
 Anything else returns `INVALID_SEARCH_QUERY` with the reason.
 
+`tags` narrows the search to notes that have every listed tag, or a tag nested below it (`project` matches `project/a`). Tags are written with or without `#` and compared ignoring case. With `tags`, `query` may be empty: the result is every matching note in path order, without snippets, and `in` has no effect. An empty `query` without `tags` still returns `INVALID_SEARCH_QUERY`.
+
+## Obsidian metadata
+
+The server extracts metadata from each note when it indexes it and never changes the note. Extraction is line-based and never fails: whatever it can't parse is simply missing from the metadata, and the note stays readable and searchable.
+
+- **Frontmatter**: a YAML block between a first line `---` (after an optional byte order mark) and the next line `---`. It is returned as a JSON object: numbers, booleans and `null` keep their type, and everything else, including dates, is a string. Invalid YAML, a repeated key, a block that isn't a mapping, or one with more than 10000 YAML nodes (keys and values) or aliases nested deeper than 32, gives `frontmatter: {}` with `frontmatter_error`. A note without that block has `frontmatter: {}`.
+- **Aliases**: the `aliases` list (or the older `alias`), or a comma-separated string. Aliases are returned but never resolve links.
+- **Tags**: from the frontmatter `tags` (or `tag`) list, or a string separated by commas or spaces, and from `#tag` in the text at the start of a line or after whitespace. A tag holds letters, numbers, `_`, `-`, `/` and symbols such as emoji, needs at least one character that isn't a number (`#1984` isn't a tag), and nests with `/`. Tags are compared and returned in lowercase.
+- **Headings**: ATX headings (`#` to `######` followed by a space), with their 1-based line in the file, frontmatter included.
+- **Links**: wikilinks `[[target#subpath|display]]`, embeds `![[…]]`, and Markdown links `[text](target)` to local files (URLs, `mailto:` and same-note `#heading` links are skipped; `%20` is decoded). A link resolves against the notes **you** can read:
+  - a bare name such as `[[Plan]]` matches every readable note named `Plan.md`, in any folder;
+  - a path such as `[[Projects/Plan]]` matches that exact path, or else every readable note whose path ends with it;
+  - a Markdown link is first resolved relative to the linking note's folder;
+  - matching ignores case, and `.md` is optional.
+
+  One match is `resolved`, none is `unresolved`, and two or more same-named notes give `ambiguous` with every candidate: the server never picks one. Notes you can't read are treated as if they don't exist, so they never make a link resolved, unresolved or ambiguous.
+- **Tasks**: list items with a checkbox (`- [ ] open`, `- [x] done`, `1. [/] other`). `done` is true for `x` and `X`; any other character is returned as `status`.
+
+Text in fenced code blocks (```` ``` ```` or `~~~`), inline code spans and `%%` comments is ignored for tags, links, headings and tasks. Each note keeps at most 10000 headings, links and tasks.
+
+Heading and task `text` is the rest of the line as written, so inline code or a `%%` comment on that line stays in it. Known limitations: setext headings (underlined with `===`), indented code blocks, tasks inside block quotes, reference-style links (`[a][ref]`) and HTML comments aren't recognized; Unicode normalization of paths isn't applied; plugin task syntax (dates, priorities) is kept as plain text; aliases, block ids (`#^id`) and headings in link subpaths aren't used for resolution; unlinked mentions aren't reported. No tool writes metadata.
+
 ## Errors
 
 A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>: <message>`. Messages never contain the requested path, note content or server details, except `OUTCOME_UNCERTAIN`, which names the path that was written.
@@ -145,7 +174,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 | `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror, below an existing note, or that is already a folder of notes. |
 | `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
-| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`), or an update tool's fields (an empty `expected_revision`, `content` for `append_note` or `old_text`, `new_text` equal to `old_text`). |
+| `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, more than 10 `tags` or an invalid tag in `tags` or `prefix`, a `status` other than `open`, `done` or `all`, `path` together with `folder` for `list_tasks`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`), or an update tool's fields (an empty `expected_revision`, `content` for `append_note` or `old_text`, `new_text` equal to `old_text`). |
 | `INVALID_SEARCH_QUERY` | The query breaks the [search syntax](#search-syntax). |
 | `INITIAL_SYNC_PENDING` | The vault hasn't been synchronized yet. |
 | `CONTENT_TOO_LARGE` | A `read_notes` item didn't fit in the response size limit; read it separately. Or the content to write exceeds `mirror.max_note_size_bytes`. |
@@ -265,6 +294,8 @@ docker compose stop vault-gate-mcp && docker compose run --rm vault-gate-mcp reb
 ```
 
 A missing or empty index is also rebuilt automatically at startup. Notes indexed from the mirror this way are verified against storage on the next poll.
+
+After an upgrade that changes the extracted [Obsidian metadata](#obsidian-metadata), the first start re-extracts it from the mirror for every note, without contacting storage; the `index reconciled` log record counts these notes as `reindexed`.
 
 ## Commands
 

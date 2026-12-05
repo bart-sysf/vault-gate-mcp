@@ -288,7 +288,7 @@ func TestInitialSync(t *testing.T) {
 		Path: "Projects/Plan.md", Title: "Plan", Folder: "Projects",
 		ContentHash: index.ContentHash([]byte("# Plan\n")), SizeBytes: 7,
 		RemoteETag: row.RemoteETag, RemoteLastModified: "2026-12-04T10:15:00Z", RemoteSize: 7,
-		SyncState: index.StateSynced,
+		SyncState: index.StateSynced, MetadataVersion: index.MetadataVersion,
 	}
 	row.ID, row.IndexedAt = 0, time.Time{}
 	if row != want || !strings.HasPrefix(row.RemoteETag, `"`) {
@@ -797,6 +797,45 @@ func TestReconcileIndexesExistingMirror(t *testing.T) {
 	}
 
 	// A second Reconcile over a consistent state changes nothing.
+	res, err = e.s.Reconcile(context.Background())
+	if err != nil || res != (ReconcileResult{Unchanged: 2}) {
+		t.Errorf("second Reconcile = %+v, %v", res, err)
+	}
+}
+
+func TestReconcileReindexesMetadata(t *testing.T) {
+	e := newEnv(t, nil)
+	e.set("a.md", "alpha #one")
+	e.set("x/b.md", "beta [[a]]")
+	e.poll()
+	before := e.notes()
+	if _, err := e.x.DB().Exec("UPDATE notes SET metadata_version = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.x.DB().Exec("DELETE FROM note_tags"); err != nil {
+		t.Fatal(err)
+	}
+	calls, gets := len(e.st.Calls()), e.st.Gets()
+
+	res, err := e.s.Reconcile(context.Background())
+	if err != nil || res != (ReconcileResult{Reindexed: 2}) {
+		t.Fatalf("Reconcile = %+v, %v", res, err)
+	}
+	if len(e.st.Calls()) != calls || e.st.Gets() != gets {
+		t.Errorf("Reconcile contacted storage: %v", e.st.Calls()[calls:])
+	}
+	for p, after := range e.notes() {
+		if after != before[p] {
+			t.Errorf("%s row changed:\n%+v\n%+v", p, before[p], after)
+		}
+	}
+	if m, err := e.x.NoteMeta(context.Background(), "a.md"); err != nil || !slices.Equal(m.Tags, []string{"one"}) {
+		t.Errorf("tags = %q, %v", m.Tags, err)
+	}
+	if r := e.records("index reconciled"); len(r) != 1 || r[0]["reindexed"] != float64(2) || r[0]["unchanged"] != float64(0) {
+		t.Errorf("index reconciled = %v", r)
+	}
+
 	res, err = e.s.Reconcile(context.Background())
 	if err != nil || res != (ReconcileResult{Unchanged: 2}) {
 		t.Errorf("second Reconcile = %+v, %v", res, err)
