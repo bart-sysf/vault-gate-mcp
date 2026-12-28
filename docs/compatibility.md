@@ -57,6 +57,7 @@ Covers Remotely Save ([source](https://github.com/remotely-save/remotely-save), 
 ## MCP clients
 
 - Any client that speaks MCP Streamable HTTP (served at `/mcp`) or stdio is expected to work. The server runs Streamable HTTP in stateless mode, so it never sends requests to the client.
+- A request holds one message. The server refuses lists of messages, which only revision `2025-03-26` allowed.
 
 ### Hermes Agent
 

@@ -27,6 +27,7 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `server.transport` | string | `streamable-http` | `streamable-http` or `stdio` |
 | `server.instructions_file` | string | empty | if set: absolute path to a readable file of at most 65536 bytes, sent to MCP clients as server instructions |
 | `server.allowed_origins` | list of strings | empty | origins such as `https://app.example.com`: `http` or `https`, lowercase, no default port, path, query or fragment |
+| `server.trusted_proxies` | list of strings | empty | IP addresses or CIDR ranges of reverse proxies. Only for the log: `authentication failed` then logs the client address from `X-Forwarded-For` (see [Limits](#limits)) |
 | `server.stdio_client` | string | empty | with `transport: stdio`: required, names a configured client; must be empty with `streamable-http` |
 | `storage.type` | string | `s3` | must be `s3` |
 | `storage.endpoint` | string | — | required; `http` or `https` URL with a host, no user info or query |
@@ -51,6 +52,7 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 | `history.directory` | string | `/data/history` | absolute, clean path, not inside `mirror.directory` |
 | `history.retention_days` | int | `90` | 1–3650; update backups older than this are pruned after each poll, and resolved journal entries are deleted (see [History](#history)) |
 | `history.minimum_revisions` | int | `10` | 1–1000; the newest backups of each note that pruning always keeps |
+| `history.max_backup_size_bytes` | int | `1073741824` | 1048576–1099511627776; the most the backups of updates take together. When one doesn't fit, updates are refused (see [History](#history)) |
 | `clients` | list | — | at least one; names unique |
 | `clients[].name` | string | — | `a-z`, `0-9`, `_` and `-`, starting with a letter or digit, at most 63 characters |
 | `clients[].token_env` / `token_file` | string | — | exactly one required; token at least 32 bytes; no two clients may share a token |
@@ -62,7 +64,7 @@ The server reads a YAML file (`--config`, default `/config/config.yaml`). Unknow
 
 ## Connecting an MCP client
 
-With `transport: streamable-http` (the default) the MCP endpoint is `http://<host>:8080/mcp` (Streamable HTTP). Every request needs the client's token in an `Authorization: Bearer <token>` header; the token alone decides which client, and so which permissions, apply. A missing or wrong token gets `401`. The server is stateless: it issues no `Mcp-Session-Id`, and `GET` and `DELETE` on `/mcp` return `405`. Request bodies are limited to 1 MiB.
+With `transport: streamable-http` (the default) the MCP endpoint is `http://<host>:8080/mcp` (Streamable HTTP). Every request needs the client's token in an `Authorization: Bearer <token>` header; the token alone decides which client, and so which permissions, apply. A missing or wrong token gets `401`. The server is stateless: it issues no `Mcp-Session-Id`, and `GET` and `DELETE` on `/mcp` return `405`. Request bodies are limited to 1 MiB and hold one message each, not a JSON list.
 
 List the tools with `curl`:
 
@@ -158,7 +160,7 @@ Anything else returns `INVALID_SEARCH_QUERY` with the reason.
 
 The server extracts metadata from each note when it indexes it and never changes the note. Extraction is line-based and never fails: whatever it can't parse is simply missing from the metadata, and the note stays readable and searchable.
 
-- **Frontmatter**: a YAML block between a first line `---` (after an optional byte order mark) and the next line `---`. It is returned as a JSON object: numbers, booleans and `null` keep their type, and everything else, including dates, is a string. Invalid YAML, a repeated key, a block that isn't a mapping, or one with more than 10000 YAML nodes (keys and values) or aliases nested deeper than 32, gives `frontmatter: {}` with `frontmatter_error`. A note without that block has `frontmatter: {}`.
+- **Frontmatter**: a YAML block between a first line `---` (after an optional byte order mark) and the next line `---`. It is returned as a JSON object: numbers, booleans and `null` keep their type, and everything else, including dates, is a string. Invalid YAML, a repeated key, a block that isn't a mapping, or one with more than 10000 YAML nodes (keys and values), aliases nested deeper than 32, or more than 256 KiB, as written or with every YAML alias replaced by its value, gives `frontmatter: {}` with `frontmatter_error`. A note without that block has `frontmatter: {}`.
 - **Aliases**: the `aliases` list (or the older `alias`), or a comma-separated string. Aliases are returned but never resolve links.
 - **Tags**: from the frontmatter `tags` (or `tag`) list, or a string separated by commas or spaces, and from `#tag` in the text at the start of a line or after whitespace. A tag holds letters, numbers, `_`, `-`, `/` and symbols such as emoji, needs at least one character that isn't a number (`#1984` isn't a tag), and nests with `/`. Tags are compared and returned in lowercase.
 - **Headings**: ATX headings (`#` to `######` followed by a space), with their 1-based line in the file, frontmatter included.
@@ -171,7 +173,7 @@ The server extracts metadata from each note when it indexes it and never changes
   One match is `resolved`, none is `unresolved`, and two or more same-named notes give `ambiguous` with every candidate: the server never picks one. Notes you can't read are treated as if they don't exist, so they never make a link resolved, unresolved or ambiguous.
 - **Tasks**: list items with a checkbox (`- [ ] open`, `- [x] done`, `1. [/] other`). `done` is true for `x` and `X`; any other character is returned as `status`.
 
-Text in fenced code blocks (```` ``` ```` or `~~~`), inline code spans and `%%` comments is ignored for tags, links, headings and tasks. Each note keeps at most 10000 headings, links and tasks.
+Text in fenced code blocks (```` ``` ```` or `~~~`), inline code spans and `%%` comments is ignored for tags, links, headings and tasks. Each note keeps at most 10000 headings, links, tasks, tags and aliases. A line of more than 64 KiB below the frontmatter gives no headings, links, tags or tasks.
 
 Heading and task `text` is the rest of the line as written, so inline code or a `%%` comment on that line stays in it. Known limitations: setext headings (underlined with `===`), indented code blocks, tasks inside block quotes, reference-style links (`[a][ref]`) and HTML comments aren't recognized; Unicode normalization of paths isn't applied; plugin task syntax (dates, priorities) is kept as plain text; aliases, block ids (`#^id`) and headings in link subpaths aren't used for resolution; unlinked mentions aren't reported. No tool writes metadata.
 
@@ -181,7 +183,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 | Code | Meaning |
 |---|---|
-| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. For the write tools, also a path excluded from the mirror, below an existing note, or that is already a folder of notes. |
+| `INVALID_PATH` | The path or folder is malformed: empty segments, a leading or trailing `/`, a segment starting with `.`, or (for notes) not ending in `.md`. A path or folder of more than 1,024 bytes is refused too. For the write tools, also a path excluded from the mirror, a folder with a part that ends in `.md` (whether or not such a note exists), or a path that is already a folder of notes. |
 | `PERMISSION_DENIED` | The client may not read this path, or, for the write tools, write it. Decided from the path alone, so it never reveals whether a note exists. |
 | `NOT_FOUND` | No such note (or it is excluded from the mirror). |
 | `INVALID_INPUT` | An argument is out of range: `limit`, `in`, the number or uniqueness of `paths`, an invalid `cursor`, more than 10 `tags` or an invalid tag in `tags` or `prefix`, a `status` other than `open`, `done` or `all`, `path` together with `folder` for `list_tasks`, or a write tool's fields (`path` together with `folder` or `title`, a `title` or `reason` too long, an empty `reason`, `changes` or `target_revision`), or an update tool's fields (an empty `expected_revision`, `content` for `append_note` or `old_text`, `new_text` equal to `old_text`). |
@@ -194,7 +196,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 | `AMBIGUOUS_MATCH` | `edit_note`: `old_text` occurs more than once (the message gives the count, overlapping matches included). Include more surrounding text. Nothing was written. |
 | `UNSUPPORTED_WRITE_MODE` | The client's write mode is `conditional` and the storage doesn't support conditional overwrites (`full`). Nothing was written. |
 | `STORAGE_UNAVAILABLE` | Storage can't be written now: the conditional-write probe hasn't succeeded yet, the existence check failed, or the note to update couldn't be fetched. Nothing was written. |
-| `WRITE_FAILED` | Storage rejected the write. Nothing was written. |
+| `WRITE_FAILED` | Storage rejected the write, or the space for backups is full (see [History](#history)). Nothing was written. |
 | `OUTCOME_UNCERTAIN` | The write may or may not have been applied, for example after a timeout. The message names the operation and the path. Don't retry; check the path with `read_note` or `list_notes` after the next sync. |
 | `INTERNAL_ERROR` | An unexpected local error; details are in the server log. For an update, `the backup could not be saved; nothing was written` means the backup or pending copy under `history.directory` failed, so the note was left unchanged. |
 
@@ -204,6 +206,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 
 - **Exact path or generated name.** `create_note` with `path` creates exactly that note, or returns `ALREADY_EXISTS` if a note exists there. An exact path needs both read and write permission. Without `path`, the server names the note `<title> <8 random hex>.md` in `folder`, for example `Inbox/Meeting notes 4f9a01c2.md`. The title is cleaned for file names: `\ / : * ? " < > | # ^ [ ]` and control characters become spaces, whitespace collapses, leading dots are dropped, it is cut to 200 bytes, and an empty title becomes `Untitled`. A taken name gets a new suffix, up to three tries.
 - **Proposals.** `propose_note_update` checks that the target is readable and still at `target_revision`, then creates `<folder>/Proposal <target title> <8 hex>.md` with frontmatter (`vault_gate_proposal: true`, `target`, `target_revision`, `reason`, `client`, `created_at`), a link to the target, the reason and the changes. The target isn't changed.
+- **Folder names.** No note is created in a folder with a part that ends in `.md`, or at an exact path with such a part before the last one. Reading and updating notes in such folders works.
 - **Visible at once.** A created note is in the mirror and the index before the tool returns, so `read_note` finds it right away.
 - **Atomic creates.** With `storage.conditional_writes` `create` or `full`, a write is a single `PUT` with `If-None-Match: *`, so it can't replace an object created at the same moment (`atomic_create: true`). With `none`, the server checks with `HEAD` and then writes (`atomic_create: false`): an object created by someone else between those two requests can be overwritten. Creates within one server are serialized, so the server never races with itself.
 - **The probe.** With `auto` and at least one client that can write, the server probes the backend in the background at startup, and again after each poll until a probe succeeds. Write tools return `STORAGE_UNAVAILABLE` until then. The probe writes a marker object at `<storage.prefix>.vault-gate-mcp/conditional-probe`, which is never deleted and never mirrored. It logs `conditional writes detected` with the result. Declare the value to skip the probe.
@@ -214,7 +217,7 @@ A failed tool call returns a tool error (`isError: true`) whose text is `<CODE>:
 `append_note`, `edit_note` and `replace_note` change one existing note per call. Updates and creates within one server are serialized.
 
 - **Expected revision.** Each call names the revision the agent last read. The server fetches the note from storage and compares its revision with `expected_revision` byte for byte. On a mismatch it returns `REVISION_CONFLICT` with the current revision, saves the attempted change as a conflict copy, and refreshes the mirror and index from storage, so the next `read_note` returns the current revision.
-- **Backup first.** Before the `PUT`, the fetched content is saved as a backup under `history.directory` (see [History](#history)), the operation is journaled with the revision it is based on, and the new content is kept in `pending/` until the outcome is known. If the backup or pending copy can't be saved, nothing is written (`INTERNAL_ERROR`).
+- **Backup first.** Before the `PUT`, the fetched content is saved as a backup under `history.directory` (see [History](#history)), the operation is journaled with the revision it is based on, and the new content is kept in `pending/` until the outcome is known. If the backup or pending copy can't be saved, nothing is written (`INTERNAL_ERROR`, or `WRITE_FAILED` when the space for backups is full).
 - **Write modes.** With `storage.conditional_writes` `full`, the `PUT` carries `If-Match` with the fetched ETag, so the storage rejects it if the note changed in the meantime (`atomic_update: true`). Otherwise (`guarded` on a backend without conditional overwrites) the server compares and then writes (`atomic_update: false`). The `conditional` mode never falls back: without `full` it returns `UNSUPPORTED_WRITE_MODE`, and a declared `none` or `create` is rejected at startup.
 - **Read-back.** After a successful `PUT` the server reads the note back. If another writer replaced it right away, the tool returns `REVISION_CONFLICT` naming the conflict copy and the operation, and the mirror gets the content found. Otherwise the new content is in the mirror and the index before the tool returns.
 - **Uncertain outcomes.** As for creates: a `PUT` without a clear answer is checked once, then reported as `OUTCOME_UNCERTAIN` and resolved after later polls. The new content stays in `pending/<operation id>.md` until then.
@@ -232,6 +235,13 @@ The server keeps local copies under `history.directory`, outside the mirror. Dir
 
 After every poll, backups older than `history.retention_days` are deleted, except the newest `history.minimum_revisions` of each note, which are always kept. Conflict copies, pending copies and `removed/` are never pruned; clean `conflicts/` by hand when you have reviewed them.
 
+The space is bounded, and nothing is deleted to make room:
+
+- At most 1,000 conflict copies are kept, together at most 64 MiB. When one more doesn't fit, no copy is saved: the update still returns `REVISION_CONFLICT` with the current revision, without a conflict id, and the log gets a warning.
+- The backups together take at most `history.max_backup_size_bytes`. When a backup doesn't fit, the update returns `WRITE_FAILED` and nothing is written to storage. Reading, creating and synchronizing go on.
+
+The space is counted on disk at the start and again after every poll, so files you clean up by hand make room without a restart.
+
 `vault-gate-mcp history [--config <path>] [--path <note>] [--operation <id>]` prints one JSON object per line for every backup, pending and conflict sidecar, sorted by time, with `file` naming the content file relative to `history.directory`. It reads only that directory and takes no lock, so it works while the server runs; it never prints the content files. Unreadable sidecars are reported on stderr and skipped.
 
 To restore a note, find its backup with `history --path <note>`, then copy the backup `.md` content back with `replace_note` or into the vault. History is a safety net for agent edits, not a substitute for backups of the bucket.
@@ -245,7 +255,7 @@ Each object key under `storage.prefix` becomes a vault path (the key without the
 - paths that don't end in `.md` (case-sensitive), including attachments;
 - paths that match a `mirror.exclude` pattern.
 
-Paths that are not valid UTF-8, contain `\` or control characters, have an empty segment or a segment longer than 255 bytes are skipped and logged as `invalid_path`. Notes larger than `mirror.max_note_size_bytes` are skipped as `too_large` without being downloaded, and notes whose content isn't valid UTF-8 as `invalid_utf8`. Each skipped key is logged once at warn level (`note skipped`) until it changes.
+Paths that are not valid UTF-8, contain `\` or control characters, are longer than 1,024 bytes, have an empty segment or a segment longer than 255 bytes are skipped and logged as `invalid_path`. Notes larger than `mirror.max_note_size_bytes` are skipped as `too_large` without being downloaded, and notes whose content isn't valid UTF-8 as `invalid_utf8`. Each skipped key is logged once at warn level (`note skipped`) until it changes.
 
 ### Glob patterns
 
@@ -310,12 +320,16 @@ After an upgrade that changes the extracted [Obsidian metadata](#obsidian-metada
 ## Limits
 
 - `/mcp` request bodies are capped at 1 MiB. Note content is JSON-escaped inside the request, so one write call carries somewhat less than 1 MiB of note content, even when `mirror.max_note_size_bytes` is larger.
+- An `/mcp` request holds one message. A JSON list gets `400`.
+- Each client has at most 300 `/mcp` requests per minute. More get `429` with `Retry-After` set to the seconds until the minute ends, and the log gets `request limit reached` once per client per minute.
 - Each client has at most 8 concurrent `/mcp` requests; more get `429` with `Retry-After: 1` and log `request limit reached`.
+- History takes at most 1,000 conflict copies of 64 MiB together, and `history.max_backup_size_bytes` of backups (see [History](#history)).
 - HTTP limits: request headers are at most 64 KiB and must arrive within 10 s, an `/mcp` request body must arrive within 30 s (otherwise `408`), and idle keep-alive connections are closed after 120 s. Tool calls themselves have no overall time limit beyond the storage timeouts.
-- The example `compose.yaml` limits memory to 512 MiB (`GOMEMLIMIT` 460MiB) and processes to 256. Raise them for very large vaults.
+- The example `compose.yaml` limits memory to 512 MiB (`GOMEMLIMIT` 460MiB) and processes to 256. Raise them for very large vaults. It keeps at most 3 log files of 10 MB.
 
 ## Known limitations
 
+- Search results are ranked over the whole index, so their order can depend on notes the client can't read. Those notes, their number and their text are never returned.
 - Without conditional overwrites, `guarded` updates have a race window with other writers (see [Updates](#updates)).
 - With `storage.conditional_writes: none`, creates are not atomic: an object created by someone else between the existence check and the write can be overwritten.
 - Keys are exact bytes, so notes whose paths differ only in case or in NFC/NFD form are separate notes. `read`, `write` and `mirror.exclude` patterns match exactly; only `deny` folds.
