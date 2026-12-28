@@ -37,7 +37,7 @@ const (
 // MetadataVersion is the version of the extracted note metadata. Bump it when
 // markdown.Parse output changes, so that the startup Reconcile re-extracts
 // the metadata of every note.
-const MetadataVersion = 1
+const MetadataVersion = 2
 
 // ErrInvalidQuery wraps full-text query syntax errors.
 var ErrInvalidQuery = errors.New("index: invalid search query")
@@ -144,7 +144,11 @@ func (x *Index) UpsertNote(ctx context.Context, n Note, body string) error {
 	if n.IndexedAt.IsZero() {
 		n.IndexedAt = time.Now()
 	}
-	err := x.inTx(ctx, func(tx *sql.Tx) error {
+	m, err := extract(body)
+	if err != nil {
+		return fmt.Errorf("index: upsert note %q: %w", n.Path, err)
+	}
+	err = x.inTx(ctx, func(tx *sql.Tx) error {
 		var id int64
 		err := tx.QueryRowContext(ctx, `INSERT INTO notes
   (path, title, folder, content_hash, size_bytes, remote_etag, remote_last_modified, remote_size, indexed_at, sync_state)
@@ -167,7 +171,7 @@ RETURNING id`,
 			id, n.Path, n.Title, body); err != nil {
 			return err
 		}
-		return writeMeta(ctx, tx, id, n.Path, body)
+		return writeMeta(ctx, tx, id, n.Path, m)
 	})
 	if err != nil {
 		return fmt.Errorf("index: upsert note %q: %w", n.Path, err)

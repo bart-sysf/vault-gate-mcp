@@ -50,19 +50,30 @@ func b2i(b bool) int {
 	return 0
 }
 
-// writeMeta replaces the metadata of note id, extracted from body.
-func writeMeta(ctx context.Context, tx *sql.Tx, id int64, p, body string) error {
-	m := markdown.Parse(body)
-	fm := ""
+// extracted is the metadata of one note, ready to be stored.
+type extracted struct {
+	markdown.Meta
+	frontmatterJSON string // "" when the note has no usable frontmatter
+}
+
+// extract reads the metadata of body. It runs before the transaction, so that
+// reading a large note doesn't hold it.
+func extract(body string) (extracted, error) {
+	m := extracted{Meta: markdown.Parse(body)}
 	if m.HasFrontmatter && m.FrontmatterError == "" {
 		b, err := json.Marshal(m.Frontmatter)
 		if err != nil {
-			return err
+			return extracted{}, err
 		}
-		fm = string(b)
+		m.frontmatterJSON = string(b)
 	}
+	return m, nil
+}
+
+// writeMeta replaces the metadata of note id with m.
+func writeMeta(ctx context.Context, tx *sql.Tx, id int64, p string, m extracted) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE notes SET name_key = ?, frontmatter_json = ?, frontmatter_error = ?,
-  metadata_version = ? WHERE id = ?`, NameKey(p), fm, m.FrontmatterError, MetadataVersion, id); err != nil {
+  metadata_version = ? WHERE id = ?`, NameKey(p), m.frontmatterJSON, m.FrontmatterError, MetadataVersion, id); err != nil {
 		return err
 	}
 	for _, table := range []string{"note_aliases", "note_tags", "note_headings", "note_links", "note_tasks"} {
@@ -117,7 +128,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, len(m.Tasks), func(i int) []any {
 // and leaves every other column alone. It returns ErrNotFound when there is
 // no row for p.
 func (x *Index) ReindexMetadata(ctx context.Context, p, body string) error {
-	err := x.inTx(ctx, func(tx *sql.Tx) error {
+	m, err := extract(body)
+	if err != nil {
+		return fmt.Errorf("index: reindex metadata %q: %w", p, err)
+	}
+	err = x.inTx(ctx, func(tx *sql.Tx) error {
 		var id int64
 		err := tx.QueryRowContext(ctx, "SELECT id FROM notes WHERE path = ?", p).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -126,7 +141,7 @@ func (x *Index) ReindexMetadata(ctx context.Context, p, body string) error {
 		if err != nil {
 			return err
 		}
-		return writeMeta(ctx, tx, id, p, body)
+		return writeMeta(ctx, tx, id, p, m)
 	})
 	if errors.Is(err, ErrNotFound) {
 		return ErrNotFound

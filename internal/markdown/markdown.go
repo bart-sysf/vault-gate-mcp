@@ -5,6 +5,7 @@
 package markdown
 
 import (
+	"bytes"
 	"net/url"
 	"path"
 	"regexp"
@@ -14,8 +15,13 @@ import (
 	"unicode/utf8"
 )
 
-// MaxItems is the most headings, links and tasks each that Parse keeps.
+// MaxItems is the most headings, links, tasks, tags and aliases each that Parse
+// keeps.
 const MaxItems = 10000
+
+// MaxLineBytes is the longest line below the frontmatter that Parse reads. A
+// longer line gives no metadata.
+const MaxLineBytes = 64 << 10
 
 // Meta is the metadata of one note.
 type Meta struct {
@@ -76,6 +82,9 @@ func Parse(content string) Meta {
 	heading := ""
 	for i := start; i < len(lines); i++ {
 		line, lineNo := lines[i], i+1
+		if len(line) > MaxLineBytes {
+			continue
+		}
 		masked := mk.mask(line)
 		if strings.TrimSpace(masked) == "" {
 			continue
@@ -91,8 +100,10 @@ func Parse(content string) Meta {
 			m.Tasks = append(m.Tasks, t)
 		}
 		var links []positioned
-		links, masked = wikilinks(line, masked, links)
-		links, masked = markdownLinks(line, masked, links)
+		// The links are blanked in place, so that a line is copied only once.
+		rest := []byte(masked)
+		links = wikilinks(line, rest, links)
+		links = markdownLinks(line, rest, links)
 		sort.SliceStable(links, func(a, b int) bool { return links[a].start < links[b].start })
 		for _, l := range links {
 			if len(m.Links) == MaxItems {
@@ -102,7 +113,7 @@ func Parse(content string) Meta {
 			l.NameKey = NameKey(l.Target)
 			m.Links = append(m.Links, l.Link)
 		}
-		bodyTags(line, masked, tags)
+		bodyTags(line, string(rest), tags)
 	}
 	if len(tags) > 0 {
 		m.Tags = make([]string, 0, len(tags))
@@ -257,16 +268,19 @@ type positioned struct {
 	start int
 }
 
-func blankRange(masked string, from, to int) string {
-	return masked[:from] + strings.Repeat(" ", to-from) + masked[to:]
+// blank replaces b by spaces.
+func blank(b []byte) {
+	for i := range b {
+		b[i] = ' '
+	}
 }
 
 var wikilinkRE = regexp.MustCompile(`!?\[\[([^\[\]]*)\]\]`)
 
 // wikilinks finds [[...]] and ![[...]] on the masked line and blanks them.
-func wikilinks(line, masked string, out []positioned) ([]positioned, string) {
-	for _, loc := range wikilinkRE.FindAllStringSubmatchIndex(masked, -1) {
-		masked = blankRange(masked, loc[0], loc[1])
+func wikilinks(line string, masked []byte, out []positioned) []positioned {
+	for _, loc := range wikilinkRE.FindAllSubmatchIndex(masked, -1) {
+		blank(masked[loc[0]:loc[1]])
 		inner := line[loc[2]:loc[3]]
 		targetPart, display, _ := strings.Cut(inner, "|")
 		targetPart = strings.TrimSuffix(targetPart, "\\")
@@ -281,7 +295,7 @@ func wikilinks(line, masked string, out []positioned) ([]positioned, string) {
 			Subpath: strings.TrimSpace(subpath), Display: strings.TrimSpace(display),
 		}, loc[0]})
 	}
-	return out, masked
+	return out
 }
 
 var (
@@ -291,23 +305,22 @@ var (
 
 // markdownLinks finds [text](dest) and ![text](dest) on the masked line and
 // blanks them.
-func markdownLinks(line, masked string, out []positioned) ([]positioned, string) {
+func markdownLinks(line string, masked []byte, out []positioned) []positioned {
 	for pos := 0; pos < len(masked); {
-		loc := mdLinkRE.FindStringSubmatchIndex(masked[pos:])
+		loc := mdLinkRE.FindSubmatchIndex(masked[pos:])
 		if loc == nil {
 			break
 		}
 		for k := range loc {
 			loc[k] += pos
 		}
-		close := strings.IndexByte(masked[loc[1]:], ')')
+		close := bytes.IndexByte(masked[loc[1]:], ')')
 		if close < 0 {
-			pos = loc[1]
-			continue
+			break // no later link on this line can have one either
 		}
 		end := loc[1] + close + 1
 		raw, text, dest := line[loc[0]:end], line[loc[2]:loc[3]], strings.TrimSpace(line[loc[1]:end-1])
-		masked = blankRange(masked, loc[0], end)
+		blank(masked[loc[0]:end])
 		pos = end
 		if strings.HasPrefix(dest, "<") && strings.Contains(dest, ">") {
 			dest = dest[1:strings.IndexByte(dest, '>')]
@@ -328,7 +341,14 @@ func markdownLinks(line, masked string, out []positioned) ([]positioned, string)
 			Raw: raw, Kind: "markdown", Embed: raw[0] == '!', Target: target, Subpath: subpath, Display: text,
 		}, loc[0]})
 	}
-	return out, masked
+	return out
+}
+
+// addTag adds tag while the note has fewer than MaxItems tags.
+func addTag(tags map[string]bool, tag string) {
+	if len(tags) < MaxItems {
+		tags[tag] = true
+	}
 }
 
 func tagRune(r rune) bool {
@@ -357,7 +377,7 @@ func bodyTags(line, masked string, tags map[string]bool) {
 			j += size
 		}
 		if tag, ok := NormalizeTag(strings.TrimRight(masked[i+1:j], "/")); ok {
-			tags[tag] = true
+			addTag(tags, tag)
 		}
 		i = j - 1
 	}

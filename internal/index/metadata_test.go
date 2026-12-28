@@ -188,10 +188,10 @@ func TestReindexMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := x.NoteByPath(ctx, "Resources/Garage.md")
-	if after.MetadataVersion != 1 {
+	if after.MetadataVersion != MetadataVersion {
 		t.Errorf("metadata_version = %d", after.MetadataVersion)
 	}
-	before.MetadataVersion = 1
+	before.MetadataVersion = MetadataVersion
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("row changed:\n%+v\n%+v", before, after)
 	}
