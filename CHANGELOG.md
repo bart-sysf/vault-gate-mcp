@@ -1,3 +1,22 @@
+# [1.4.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.3.1...v1.4.0) (2026-12-28)
+
+
+### Bug Fixes
+
+* bound path length and treat folder names that end in .md alike ([164f821](https://github.com/bart-sysf/vault-gate-mcp/commit/164f821aaecc65d93267bc47d3dddc8eb0d59668))
+* bound the space conflict copies and backups take ([2ef97b2](https://github.com/bart-sysf/vault-gate-mcp/commit/2ef97b22fd6c7770ea03638e0bacb79e31f1f68a))
+* build with Go 1.27.5 for its standard library security fixes ([a767827](https://github.com/bart-sysf/vault-gate-mcp/commit/a7678273c08c91631d4538590d691fedd41a217c))
+* document the limits per client ([89d7339](https://github.com/bart-sysf/vault-gate-mcp/commit/89d73395e2e254d6587204958f2012a8e04a3e3d))
+* keep running after a crash in a tool and shorten long paths in the log ([8137e2c](https://github.com/bart-sysf/vault-gate-mcp/commit/8137e2ccab59f808052d1146b519ae6d255edd83))
+* match trusted proxies written as mapped or zoned addresses ([6d1497e](https://github.com/bart-sysf/vault-gate-mcp/commit/6d1497e337a62cb6a051f66fe12f7f6b8cbd00c2))
+* read note metadata in proportion to its size ([f5f2961](https://github.com/bart-sysf/vault-gate-mcp/commit/f5f296134d515eb31a2a10b946d60877d4834fa7))
+* take one message per request and limit requests per minute ([3e41782](https://github.com/bart-sysf/vault-gate-mcp/commit/3e417821dd0b75f3d5cca48277e106b53f573c48))
+
+
+### Features
+
+* log the client address behind a proxy and limit the container log ([e1a1992](https://github.com/bart-sysf/vault-gate-mcp/commit/e1a19925feefc15e214bc5552df333585af596d2))
+
 ## [1.3.1](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.3.0...v1.3.1) (2026-12-05)
 
 
