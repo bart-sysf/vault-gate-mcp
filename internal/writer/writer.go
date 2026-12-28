@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -216,8 +217,9 @@ func (w *Writer) put(ctx context.Context, req Request, rel string, generated boo
 	}
 }
 
-// check runs the steps before storage: permission, eligibility (including
-// notes at an ancestor folder or below rel), size, and an index row at rel.
+// check runs the steps before storage: permission, eligibility (including a
+// folder part that ends in ".md", and notes below rel), size, and an index row
+// at rel.
 func (w *Writer) check(ctx context.Context, req Request, rel string) error {
 	if req.CanWrite == nil || !req.CanWrite(rel) {
 		return ErrDenied
@@ -225,17 +227,10 @@ func (w *Writer) check(ctx context.Context, req Request, rel string) error {
 	if vaultpath.Classify(rel, w.cfg.Exclude) != vaultpath.Eligible {
 		return ErrExcluded
 	}
-	// A note at an ancestor folder would make rel a path below a file.
-	for i := range len(rel) {
-		if rel[i] != '/' {
-			continue
-		}
-		switch _, err := w.d.Index.NoteByPath(ctx, rel[:i]); {
-		case err == nil:
-			return ErrExcluded
-		case !errors.Is(err, index.ErrNotFound):
-			return err
-		}
+	// A note at a folder above rel would make rel a path below a file. Every note
+	// ends in ".md", so any such folder is refused, whether the note exists or not.
+	if strings.Contains(rel, ".md/") {
+		return ErrExcluded
 	}
 	// Notes below rel make it a folder, where no note can be created.
 	folder := false

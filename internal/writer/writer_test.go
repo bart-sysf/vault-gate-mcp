@@ -628,3 +628,25 @@ func TestAfterPollProbesAndReconciles(t *testing.T) {
 		t.Errorf("marker: %v", err)
 	}
 }
+
+// TestCreateBelowNoteName covers folder parts that end in ".md": the answer is
+// the same whether such a note exists or not.
+func TestCreateBelowNoteName(t *testing.T) {
+	e := newEnv(t, "full", exampleRand)
+	e.index("Inbox/a.md", "note")
+	for _, folder := range []string{"Inbox/a.md", "Inbox/b.md", "Inbox/b.md/sub"} {
+		_, err := e.create(Request{Folder: folder, Base: "x", Content: []byte(marker)})
+		wantErr(t, err, ErrExcluded, folder+"/x 4f9a01c2.md")
+		e.open(e.st, exampleRand)
+	}
+	_, err := e.create(Request{Path: "Inbox/b.md/c.md", Content: []byte(marker)})
+	wantErr(t, err, ErrExcluded, "Inbox/b.md/c.md")
+	if len(e.st.Calls()) != 0 {
+		t.Errorf("calls = %v", e.st.Calls())
+	}
+	_, err = e.create(Request{Path: "Other/a.md/c.md", CanWrite: func(string) bool { return false }})
+	wantErr(t, err, ErrDenied, "Other/a.md/c.md")
+	if _, err := e.create(Request{Folder: "Inbox/v1.mdx", Base: "x", Content: []byte(marker)}); err != nil {
+		t.Errorf("Inbox/v1.mdx: %v", err)
+	}
+}

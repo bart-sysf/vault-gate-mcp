@@ -44,6 +44,9 @@ func (c Class) String() string {
 // MaxSegmentBytes is the longest allowed path segment.
 const MaxSegmentBytes = 255
 
+// MaxPathBytes is the longest allowed path: an S3 object key is no longer.
+const MaxPathBytes = 1024
+
 var (
 	// ErrInvalidPattern is returned by ValidatePattern.
 	ErrInvalidPattern = errors.New("vaultpath: invalid pattern")
@@ -118,9 +121,12 @@ func MatchAny(patterns []string, p string) bool {
 }
 
 // CheckPath reports whether rel is a usable vault path: valid UTF-8, without
-// "\" or control characters, without empty segments, and with no segment
-// longer than MaxSegmentBytes.
+// "\" or control characters, without empty segments, with no segment longer
+// than MaxSegmentBytes, and no longer than MaxPathBytes in total.
 func CheckPath(rel string) error {
+	if len(rel) > MaxPathBytes {
+		return ErrInvalidPath
+	}
 	if !utf8.ValidString(rel) || hasBackslashOrControl(rel) {
 		return ErrInvalidPath
 	}
