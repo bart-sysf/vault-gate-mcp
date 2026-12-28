@@ -6,11 +6,20 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sync"
 )
 
 // History is the history directory.
 type History struct {
+	// The maximums of conflict copies and backups. Change them only before
+	// first use.
+	MaxConflicts     int
+	MaxConflictBytes int64
+	MaxBackupBytes   int64
+
 	root *os.Root
+	mu   sync.Mutex // guards used and the folders it counts
+	used used
 }
 
 // Open opens the history directory dir.
@@ -19,7 +28,15 @@ func Open(dir string) (*History, error) {
 	if err != nil {
 		return nil, fmt.Errorf("history: %w", err)
 	}
-	return &History{root: root}, nil
+	h := &History{
+		root:         root,
+		MaxConflicts: defaultMaxConflicts, MaxConflictBytes: defaultMaxConflictBytes, MaxBackupBytes: defaultMaxBackupBytes,
+	}
+	if err := h.Measure(); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return h, nil
 }
 
 // Close releases the history directory.

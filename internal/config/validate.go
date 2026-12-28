@@ -105,6 +105,7 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	}
 	v.intRange("history.retention_days", h.RetentionDays, 1, 3650)
 	v.intRange("history.minimum_revisions", h.MinimumRevisions, 1, 1000)
+	v.intRange("history.max_backup_size_bytes", h.MaxBackupSizeBytes, 1<<20, 1<<40)
 
 	// clients
 	if len(cfg.Clients) == 0 {

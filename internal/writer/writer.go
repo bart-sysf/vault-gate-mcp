@@ -387,6 +387,10 @@ func (w *Writer) AfterPoll(ctx context.Context) {
 	if err != nil {
 		w.d.Log.Warn("backup pruning failed", "error", err.Error())
 	}
+	// Count again, so that files cleaned up by hand make room.
+	if err := w.d.History.Measure(); err != nil {
+		w.d.Log.Warn("history size check failed", "error", err.Error())
+	}
 }
 
 // Reconcile checks every uncertain operation against storage, then deletes

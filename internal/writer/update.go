@@ -42,6 +42,7 @@ var (
 	ErrNotFound        = errors.New("writer: note not found")
 	ErrUnsupportedMode = errors.New("writer: conditional mode needs conditional overwrites")
 	ErrBackup          = errors.New("writer: backup failed")
+	ErrBackupFull      = errors.New("writer: no space left for backups")
 	// ErrNoMatch is an edit whose old_text does not occur in the note.
 	ErrNoMatch = errors.New("writer: old_text not found")
 )
@@ -173,6 +174,9 @@ func (w *Writer) update(ctx context.Context, req UpdateRequest) (UpdateResult, s
 	}
 	if err := w.d.History.SaveBackup(backup, data); err != nil {
 		w.d.Log.Error("backup failed", "path", req.Path, "operation_id", opID, "error", err.Error())
+		if errors.Is(err, history.ErrFull) {
+			return UpdateResult{}, "", ErrBackupFull
+		}
 		return UpdateResult{}, "", fmt.Errorf("%w: %v", ErrBackup, err)
 	}
 	op := index.Operation{

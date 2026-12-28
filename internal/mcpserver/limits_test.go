@@ -83,3 +83,21 @@ func TestCreateBelowNoteNameTool(t *testing.T) {
 	decode[UpdateOut](t, cs, "append_note", map[string]any{"path": "Inbox/dir.md/n.md",
 		"expected_revision": rev("note\n"), "content": "more\n"})
 }
+
+func TestHistorySpaceAnswers(t *testing.T) {
+	e := newEnv(t)
+	st := e.withWriter("full", nil)
+	e.putNote(st, "Inbox/a.md", "alpha\n")
+	e.history().MaxConflicts, e.history().MaxBackupBytes = 0, 0
+	cs := e.session(writePolicy("guarded", "Inbox"))
+	appendTo := func(revision string) map[string]any {
+		return map[string]any{"path": "Inbox/a.md", "expected_revision": revision, "content": "x"}
+	}
+	wantErr(t, cs, "append_note", appendTo(rev("alpha\n")),
+		"WRITE_FAILED: the space for backups is full; nothing was written")
+	got, isErr, _ := callTool(t, cs, "append_note", appendTo(rev("old\n")))
+	if !isErr || !strings.HasPrefix(got, "REVISION_CONFLICT:") || !strings.Contains(got, rev("alpha\n")) ||
+		strings.Contains(got, "(conflict") {
+		t.Errorf("conflict = %q", got)
+	}
+}

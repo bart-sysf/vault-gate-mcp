@@ -79,9 +79,10 @@ type Index struct {
 
 // History configures local revision history.
 type History struct {
-	Directory        string `yaml:"directory"`
-	RetentionDays    int    `yaml:"retention_days"`
-	MinimumRevisions int    `yaml:"minimum_revisions"`
+	Directory          string `yaml:"directory"`
+	RetentionDays      int    `yaml:"retention_days"`
+	MinimumRevisions   int    `yaml:"minimum_revisions"`
+	MaxBackupSizeBytes int    `yaml:"max_backup_size_bytes"`
 }
 
 // Client is one MCP client allowed to connect.
@@ -158,9 +159,10 @@ func Defaults() *Config {
 		},
 		Index: Index{Database: "/data/index.db"},
 		History: History{
-			Directory:        "/data/history",
-			RetentionDays:    90,
-			MinimumRevisions: 10,
+			Directory:          "/data/history",
+			RetentionDays:      90,
+			MinimumRevisions:   10,
+			MaxBackupSizeBytes: 1 << 30,
 		},
 		Logging: Logging{Level: "info", Format: "json"},
 	}

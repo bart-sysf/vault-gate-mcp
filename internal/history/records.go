@@ -80,7 +80,8 @@ func (h *History) savePair(base string, r Record, data []byte) error {
 }
 
 // SaveBackup writes data, the content before an update, to
-// backups/<r.Path>/<stamp>-<r.OperationID>.md with its sidecar beside it.
+// backups/<r.Path>/<stamp>-<r.OperationID>.md with its sidecar beside it. It
+// returns ErrFull when both don't fit.
 func (h *History) SaveBackup(r Record, data []byte) error {
 	st, err := r.stamp()
 	if err != nil {
@@ -89,7 +90,21 @@ func (h *History) SaveBackup(r Record, data []byte) error {
 	if !fs.ValidPath(r.Path) || r.Path == "." || !validID(r.OperationID) {
 		return fmt.Errorf("history: invalid backup path %q or operation %q", r.Path, r.OperationID)
 	}
-	return h.savePair(path.Join("backups", r.Path, st+"-"+r.OperationID), r, data)
+	js, err := sidecar(r)
+	if err != nil {
+		return err
+	}
+	size := int64(len(data) + len(js))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.used.backupBytes+size > h.MaxBackupBytes {
+		return ErrFull
+	}
+	if err := h.savePair(path.Join("backups", r.Path, st+"-"+r.OperationID), r, data); err != nil {
+		return err
+	}
+	h.used.backupBytes += size
+	return nil
 }
 
 // SavePending writes data, the content of an update in flight, to
@@ -116,7 +131,8 @@ func (h *History) RemovePending(opID string) error {
 	return nil
 }
 
-// SaveConflict writes r to conflicts/<stamp>-<r.ID>.json.
+// SaveConflict writes r to conflicts/<stamp>-<r.ID>.json. It returns ErrFull
+// when one more copy doesn't fit.
 func (h *History) SaveConflict(r Record) error {
 	st, err := r.stamp()
 	if err != nil {
@@ -129,13 +145,26 @@ func (h *History) SaveConflict(r Record) error {
 	if err != nil {
 		return err
 	}
-	return h.write(path.Join("conflicts", st+"-"+r.ID+".json"), js)
+	size := int64(len(js))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.used.conflicts >= h.MaxConflicts || h.used.conflictBytes+size > h.MaxConflictBytes {
+		return ErrFull
+	}
+	if err := h.write(path.Join("conflicts", st+"-"+r.ID+".json"), js); err != nil {
+		return err
+	}
+	h.used.conflicts++
+	h.used.conflictBytes += size
+	return nil
 }
 
 // PruneBackups deletes the backup pairs whose stamp is before cutoff, except
 // the newest keep pairs of each note, then removes the folders it emptied.
 // It returns the number of pairs deleted.
 func (h *History) PruneBackups(cutoff time.Time, keep int) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	groups := map[string][]string{} // folder → sidecar names
 	err := fs.WalkDir(h.root.FS(), "backups", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

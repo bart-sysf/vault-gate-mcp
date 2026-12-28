@@ -95,6 +95,9 @@ history:
   # ... but always keep at least this many backups per note (1 to 1000).
   # Conflict copies are never pruned.
   minimum_revisions: 10
+  # The backups of updates together take at most this many bytes (1 MiB to
+  # 1 TiB). When a backup doesn't fit, updates are refused.
+  max_backup_size_bytes: 1073741824
 
 # MCP clients allowed to connect. Each needs its own bearer token of at least
 # 32 bytes, for example generated with: openssl rand -hex 32

@@ -80,6 +80,7 @@ func TestMinimalConfigDefaults(t *testing.T) {
 		{"history.directory", cfg.History.Directory, "/data/history"},
 		{"history.retention_days", cfg.History.RetentionDays, 90},
 		{"history.minimum_revisions", cfg.History.MinimumRevisions, 10},
+		{"history.max_backup_size_bytes", cfg.History.MaxBackupSizeBytes, 1073741824},
 		{"clients[0].permissions.write_mode", cfg.Clients[0].Permissions.WriteMode, "read_only"},
 		{"logging.level", cfg.Logging.Level, "info"},
 		{"logging.format", cfg.Logging.Format, "json"},
@@ -531,7 +532,7 @@ func TestExampleConfigComplete(t *testing.T) {
 		"access_key_env", "access_key_file", "secret_key_env", "secret_key_file",
 		"request_timeout", "max_retries", "conditional_writes",
 		"directory", "poll_interval", "download_concurrency", "max_note_size_bytes", "deletion_guard_percentage", "deletion_guard_min_notes", "exclude",
-		"database", "retention_days", "minimum_revisions",
+		"database", "retention_days", "minimum_revisions", "max_backup_size_bytes",
 		"name", "token_env", "token_file", "read", "write", "deny", "write_mode", "tools",
 		"level", "format",
 	}
@@ -559,5 +560,16 @@ func TestYAMLSyntaxError(t *testing.T) {
 	lines := problemLines(t, err)
 	if len(lines) == 0 || !strings.HasPrefix(lines[0], "config: ") {
 		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestMaxBackupSizeRange(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"1048575": false, "1048576": true, "1099511627776": true, "1099511627777": false,
+	} {
+		_, err := Parse([]byte(minimalYAML+"history: {max_backup_size_bytes: "+value+"}\n"), envMap(fullEnv()))
+		if (err == nil) != ok {
+			t.Errorf("%s: err = %v", value, err)
+		}
 	}
 }
