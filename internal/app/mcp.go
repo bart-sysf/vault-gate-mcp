@@ -88,7 +88,7 @@ func (a *App) verifyToken(_ context.Context, token string, r *http.Request) (*au
 		}
 	}
 	if match == "" {
-		a.log.Warn("authentication failed", "remote_addr", r.RemoteAddr)
+		a.log.Warn("authentication failed", "remote_addr", clientIP(r, a.cfg.Server.TrustedProxyPrefixes).String())
 		return nil, auth.ErrInvalidToken
 	}
 	return &auth.TokenInfo{UserID: match, Expiration: time.Now().Add(tokenLifetime)}, nil

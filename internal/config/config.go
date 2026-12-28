@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -31,7 +32,11 @@ type Server struct {
 	Transport        string   `yaml:"transport"`
 	InstructionsFile string   `yaml:"instructions_file"`
 	AllowedOrigins   []string `yaml:"allowed_origins"`
+	TrustedProxies   []string `yaml:"trusted_proxies"`
 	StdioClient      string   `yaml:"stdio_client"`
+
+	// TrustedProxyPrefixes is TrustedProxies parsed during validation.
+	TrustedProxyPrefixes []netip.Prefix `yaml:"-" json:"-"`
 }
 
 // Storage configures the S3-compatible object storage.

@@ -16,6 +16,10 @@ server:
   # header: lowercase scheme and host, no default port, no path. Requests
   # without an Origin header are always allowed; any other origin gets 403.
   allowed_origins: []
+  # Reverse proxies in front of the server, as IP addresses or CIDR ranges.
+  # Only for the log: a failed authentication that comes through one of them
+  # logs the client's address from X-Forwarded-For.
+  trusted_proxies: []
   # With transport stdio: the client (by name) whose permissions apply to the
   # stdio session. Must be empty with streamable-http.
   # stdio_client: agent

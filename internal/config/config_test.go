@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -527,7 +528,7 @@ func TestExampleConfigComplete(t *testing.T) {
 	}
 	text := string(data)
 	keys := []string{
-		"listen", "transport", "instructions_file", "allowed_origins", "stdio_client",
+		"listen", "transport", "instructions_file", "allowed_origins", "trusted_proxies", "stdio_client",
 		"type", "endpoint", "region", "bucket", "prefix", "path_style", "tls_insecure_skip_verify",
 		"access_key_env", "access_key_file", "secret_key_env", "secret_key_file",
 		"request_timeout", "max_retries", "conditional_writes",
@@ -571,5 +572,25 @@ func TestMaxBackupSizeRange(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%s: err = %v", value, err)
 		}
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	parse := func(list string) (*Config, error) {
+		return Parse([]byte("server: {trusted_proxies: "+list+"}\n"+minimalYAML), envMap(fullEnv()))
+	}
+	for list, want := range map[string]string{
+		`[]`: "[]", `["10.0.0.2"]`: "[10.0.0.2/32]", `["2001:db8::1"]`: "[2001:db8::1/128]", `["10.0.0.0/8"]`: "[10.0.0.0/8]",
+	} {
+		cfg, err := parse(list)
+		if err != nil || fmt.Sprint(cfg.Server.TrustedProxyPrefixes) != want {
+			t.Errorf("%s: %v, %v", list, cfg, err)
+		}
+	}
+	_, err := parse(`["10.0.0.2", "proxy.example.com"]`)
+	got := problemLines(t, err)
+	want := []string{"config: server.trusted_proxies[1]: must be an IP address or CIDR range"}
+	if !slices.Equal(got, want) {
+		t.Errorf("problems = %q", got)
 	}
 }
