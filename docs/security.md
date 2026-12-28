@@ -37,7 +37,7 @@ This document describes what Vault Gate MCP protects, from whom, and how. Report
 | YAML and parser size limits for frontmatter and Markdown | `internal/markdown` | `TestParseLimits`, `TestLineLength`, `TestTagAndAliasMaximum`, `TestFrontmatterSize`, `TestParseAllocationsStayProportional` |
 | Search query validation (length, term count, syntax) | `internal/mcpserver/query.go` | `TestBuildQuery` |
 | One message per request, and request, header, rate and concurrency limits | `internal/app` (`newHTTPServer`, `bodyDeadline`, `readBodyWithin`, `ratePerClient`, `limitPerClient`) | `TestHTTPServerLimits`, `TestUnauthenticatedBodyNotRead`, `TestRejectedRequestReleasesConnection`, `TestReadBodyWithinStalledBody`, `TestReadBodyWithinLongHandler`, `TestLimitPerClient`, `TestLimitSkipsUnauthenticated`, `TestMCPOneMessagePerRequest`, `TestRatePerClient`, `TestMCPRequestsPerMinute` |
-| Non-root, read-only container with `cap_drop: ALL`, `no-new-privileges` and memory and pids limits | `Dockerfile`, `compose.yaml` | `TestComposeFile` |
+| Non-root, read-only container with `cap_drop: ALL`, `no-new-privileges` and memory and pids limits, and at most 3 log files of 10 MB | `Dockerfile`, `compose.yaml` | `TestComposeFile` |
 | Releases only from merged pull requests, publishing the image CI verified | `internal/release`, `cmd/release-gate`, `.github/workflows/test.yml` | `TestAuthorize`, `TestReleaseVersionAndImageAction` |
 | `govulncheck` on every pull request and Trivy on released images | `.github/workflows/test.yml` | CI |
 

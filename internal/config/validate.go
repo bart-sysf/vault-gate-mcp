@@ -73,6 +73,10 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 			v.add(fmt.Sprintf("server.trusted_proxies[%d]", i), "must be an IP address or CIDR range")
 			continue
 		}
+		// The address of a connection is compared as IPv4 when it is one.
+		if a := prefix.Addr(); a.Is4In6() && prefix.Bits() >= 96 {
+			prefix = netip.PrefixFrom(a.Unmap(), prefix.Bits()-96)
+		}
 		cfg.Server.TrustedProxyPrefixes = append(cfg.Server.TrustedProxyPrefixes, prefix)
 	}
 

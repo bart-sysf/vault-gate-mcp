@@ -9,7 +9,7 @@ import (
 )
 
 func TestClientIP(t *testing.T) {
-	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::2/128")}
 	for _, tc := range []struct {
 		remote string
 		header []string
@@ -24,6 +24,7 @@ func TestClientIP(t *testing.T) {
 		{"10.0.0.2:80", []string{"garbage, 198.51.100.1"}, "10.0.0.2"},
 		{"10.0.0.2:80", []string{"198.51.100.1:443"}, "10.0.0.2"},
 		{"[::ffff:10.0.0.2]:80", []string{"198.51.100.1"}, "198.51.100.1"},
+		{"[fd00::2%eth0]:80", []string{"198.51.100.1"}, "198.51.100.1"},
 		{"unknown", []string{"198.51.100.1"}, "invalid IP"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)

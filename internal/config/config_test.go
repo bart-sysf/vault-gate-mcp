@@ -581,6 +581,7 @@ func TestTrustedProxies(t *testing.T) {
 	}
 	for list, want := range map[string]string{
 		`[]`: "[]", `["10.0.0.2"]`: "[10.0.0.2/32]", `["2001:db8::1"]`: "[2001:db8::1/128]", `["10.0.0.0/8"]`: "[10.0.0.0/8]",
+		`["::ffff:10.0.0.2"]`: "[10.0.0.2/32]", `["::ffff:10.0.0.0/104"]`: "[10.0.0.0/8]",
 	} {
 		cfg, err := parse(list)
 		if err != nil || fmt.Sprint(cfg.Server.TrustedProxyPrefixes) != want {

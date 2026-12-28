@@ -19,6 +19,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	}
 	remote := conn.Addr().Unmap()
 	isTrusted := func(a netip.Addr) bool {
+		a = a.WithZone("") // a prefix has no zone and contains no zoned address
 		return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(a) })
 	}
 	lines := r.Header.Values("X-Forwarded-For")
