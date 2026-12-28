@@ -351,7 +351,7 @@ After an upgrade that changes the extracted [Obsidian metadata](#obsidian-metada
 
 ## Development
 
-Requires Go 1.27.4. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image. See [CONTRIBUTING.md](CONTRIBUTING.md) for integration tests and pull requests.
+Requires Go 1.27.5. `make test` runs the race-enabled tests, `make vet` and `make fmt` the static checks, `make build` builds `bin/vault-gate-mcp`, and `make image` builds the container image. See [CONTRIBUTING.md](CONTRIBUTING.md) for integration tests and pull requests.
 
 ## Releases
 

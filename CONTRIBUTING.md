@@ -8,7 +8,7 @@ The server is vendor-neutral: it works with any S3-compatible backend, any S3 sy
 
 ## Prerequisites
 
-Go 1.27.4 (see `go.mod`).
+Go 1.27.5 (see `go.mod`).
 
 ## Checks
 

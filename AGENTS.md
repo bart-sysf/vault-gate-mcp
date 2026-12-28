@@ -14,7 +14,7 @@ Vault Gate MCP (`vault-gate-mcp`) is an MCP server that gives AI agents controll
 
 ## Development
 
-- Go 1.27.4 (see `go.mod`). Before committing, run `gofmt -l .` (no output), `go vet ./...` and `go test -race ./...`; CI runs the same checks and builds the container image.
+- Go 1.27.5 (see `go.mod`). Before committing, run `gofmt -l .` (no output), `go vet ./...` and `go test -race ./...`; CI runs the same checks and builds the container image.
 - Logs go to stderr only, through `log/slog`. stdout is reserved for the stdio transport; the only stdout output is `--version` and the `history` command.
 - Never log secrets or include them in errors. Resolved secrets live in `config.Secret`, which never prints its value.
 - A new config key goes in `config.example.yaml` and the README configuration table in the same change.
