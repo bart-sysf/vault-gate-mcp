@@ -63,7 +63,7 @@ func noteFound(c *call, err error) *ToolError {
 }
 
 func (s *server) getNoteMetadata(ctx context.Context, c *call, in NotePathIn) (NoteMetadataOut, *ToolError) {
-	c.with("path", in.Path)
+	c.with("path", logPath(in.Path))
 	n, terr := s.lookup(ctx, c, in.Path)
 	if terr != nil {
 		return NoteMetadataOut{}, terr
@@ -90,7 +90,7 @@ func (s *server) getNoteMetadata(ctx context.Context, c *call, in NotePathIn) (N
 }
 
 func (s *server) getNoteOutline(ctx context.Context, c *call, in NotePathIn) (NoteOutlineOut, *ToolError) {
-	c.with("path", in.Path)
+	c.with("path", logPath(in.Path))
 	n, terr := s.lookup(ctx, c, in.Path)
 	if terr != nil {
 		return NoteOutlineOut{}, terr
@@ -113,7 +113,7 @@ func (s *server) getNoteOutline(ctx context.Context, c *call, in NotePathIn) (No
 }
 
 func (s *server) getOutgoingLinks(ctx context.Context, c *call, in NotePathIn) (OutgoingLinksOut, *ToolError) {
-	c.with("path", in.Path)
+	c.with("path", logPath(in.Path))
 	n, terr := s.lookup(ctx, c, in.Path)
 	if terr != nil {
 		return OutgoingLinksOut{}, terr
@@ -151,7 +151,7 @@ func (s *server) getOutgoingLinks(ctx context.Context, c *call, in NotePathIn) (
 }
 
 func (s *server) getBacklinks(ctx context.Context, c *call, in NotePathIn) (BacklinksOut, *ToolError) {
-	c.with("path", in.Path)
+	c.with("path", logPath(in.Path))
 	n, terr := s.lookup(ctx, c, in.Path)
 	if terr != nil {
 		return BacklinksOut{}, terr
@@ -245,7 +245,7 @@ func decodeTaskCursor(cur string) (string, int, *ToolError) {
 
 func (s *server) listTasks(ctx context.Context, c *call, in ListTasksIn) (ListTasksOut, *ToolError) {
 	if in.Path != "" {
-		c.with("path", in.Path)
+		c.with("path", logPath(in.Path))
 	}
 	f := index.TaskFilter{Status: in.Status, Path: in.Path, Folder: in.Folder}
 	switch in.Status {

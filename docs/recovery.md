@@ -21,8 +21,21 @@ Details: README [Writes](../README.md#writes) and [Updates](../README.md#updates
 2. Read the note again with `read_note` and redo the change on the current content.
 3. The attempted change is saved in `conflicts/<time>-<conflict id>.json` under `history.directory`. Use `history --path <note>` to find it.
 4. Conflict copies are never pruned. Delete reviewed files from `conflicts/` by hand.
+5. A `REVISION_CONFLICT` without a conflict id means that no copy was saved, usually because the folder is full (1,000 copies or 64 MiB; the log shows `conflict copy failed`). Clean `conflicts/` by hand; there is room again after the next poll.
 
 Details: README [Updates](../README.md#updates) and [History](../README.md#history).
+
+## The space for backups is full
+
+**Symptom:** an update returned `WRITE_FAILED: the space for backups is full; nothing was written`.
+
+Do one of these; nothing has to be restarted for the last one:
+
+1. Raise `history.max_backup_size_bytes` and restart.
+2. Lower `history.retention_days` and restart. Older backups are pruned after the next poll, except the newest `history.minimum_revisions` of each note.
+3. Move old files out of `backups/` to another place. There is room again after the next poll.
+
+Details: README [History](../README.md#history).
 
 ## Restoring a note from a backup
 

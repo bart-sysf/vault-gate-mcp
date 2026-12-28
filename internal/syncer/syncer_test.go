@@ -981,3 +981,16 @@ func (o *outsidePrefix) List(ctx context.Context, p string, fn func(storage.Obje
 	}
 	return o.Storage.List(ctx, p, fn)
 }
+
+func TestLongPathSkipped(t *testing.T) {
+	e := newEnv(t, nil)
+	long := strings.Repeat(strings.Repeat("x", 200)+"/", 6) + "a.md"
+	e.st.Set(prefix+long, []byte("x"), t0)
+	res := e.poll()
+	if res.Skipped != 1 || e.st.Gets() != 0 {
+		t.Fatalf("result = %+v, Gets %d", res, e.st.Gets())
+	}
+	if sk, _ := e.x.Skipped(context.Background()); sk[prefix+long].Reason != index.ReasonInvalidPath {
+		t.Errorf("skipped = %+v", sk)
+	}
+}

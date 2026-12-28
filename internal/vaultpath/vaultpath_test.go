@@ -120,3 +120,23 @@ func TestFold(t *testing.T) {
 		}
 	}
 }
+
+// longPath returns a note path of n bytes with segments of legal length.
+func longPath(n int) string {
+	seg := strings.Repeat("x", 200) + "/"
+	p := strings.Repeat(seg, (n-4)/len(seg))
+	return p + strings.Repeat("y", n-len(p)-3) + ".md"
+}
+
+func TestCheckPathLength(t *testing.T) {
+	if p := longPath(MaxPathBytes); len(p) != 1024 || CheckPath(p) != nil {
+		t.Errorf("path of %d bytes: %v", len(p), CheckPath(p))
+	}
+	p := longPath(MaxPathBytes + 1)
+	if err := CheckPath(p); !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("path of %d bytes = %v, want ErrInvalidPath", len(p), err)
+	}
+	if c := Classify(p, nil); c != InvalidPath {
+		t.Errorf("Classify = %v, want invalid_path", c)
+	}
+}

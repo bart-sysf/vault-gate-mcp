@@ -126,6 +126,10 @@ func TestComposeFile(t *testing.T) {
 			MemLimit    string            `yaml:"mem_limit"`
 			PidsLimit   int               `yaml:"pids_limit"`
 			Environment map[string]string `yaml:"environment"`
+			Logging     struct {
+				Driver  string            `yaml:"driver"`
+				Options map[string]string `yaml:"options"`
+			} `yaml:"logging"`
 		} `yaml:"services"`
 	}
 	if err := yaml.Load(data, &compose); err != nil {
@@ -152,5 +156,8 @@ func TestComposeFile(t *testing.T) {
 	}
 	if svc.MemLimit != "512m" || svc.PidsLimit != 256 || svc.Environment["GOMEMLIMIT"] != "460MiB" {
 		t.Errorf("mem_limit = %q, pids_limit = %d, environment = %v", svc.MemLimit, svc.PidsLimit, svc.Environment)
+	}
+	if svc.Logging.Driver != "json-file" || svc.Logging.Options["max-size"] != "10m" || svc.Logging.Options["max-file"] != "3" {
+		t.Errorf("logging = %+v", svc.Logging)
 	}
 }

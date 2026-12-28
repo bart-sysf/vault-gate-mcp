@@ -106,6 +106,8 @@ func (s *server) update(ctx context.Context, c *call, req writer.UpdateRequest) 
 		return UpdateOut{}, errNotFound
 	case errors.Is(err, writer.ErrUnsupportedMode):
 		return UpdateOut{}, errUnsupportedMode
+	case errors.Is(err, writer.ErrBackupFull):
+		return UpdateOut{}, errBackupFull
 	case errors.Is(err, writer.ErrBackup):
 		return UpdateOut{}, errBackupFailed
 	case errors.As(err, &uerr):

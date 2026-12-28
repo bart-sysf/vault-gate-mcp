@@ -88,6 +88,7 @@ func openLocal(ctx context.Context, cfg *config.Config) (*local, error) {
 		_ = lc.close()
 		return nil, err
 	}
+	lc.hist.MaxBackupBytes = int64(cfg.History.MaxBackupSizeBytes)
 	return lc, nil
 }
 

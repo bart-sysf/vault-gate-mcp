@@ -58,5 +58,6 @@ var (
 
 	errNoMatch         = toolErr(CodeNoMatch, "old_text was not found in the note")
 	errUnsupportedMode = toolErr(CodeUnsupportedWriteMode, "the conditional write mode needs storage with conditional overwrites; nothing was written")
+	errBackupFull      = toolErr(CodeWriteFailed, "the space for backups is full; nothing was written")
 	errBackupFailed    = toolErr(CodeInternal, "the backup could not be saved; nothing was written")
 )

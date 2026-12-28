@@ -20,6 +20,9 @@ const (
 const (
 	maxYAMLNodes      = 10000
 	maxYAMLAliasDepth = 32
+	// maxFrontmatterBytes bounds the frontmatter, both as written and after
+	// every YAML alias is replaced by its value.
+	maxFrontmatterBytes = 256 << 10
 )
 
 var (
@@ -36,6 +39,10 @@ func isDelimiter(line string) bool { return strings.TrimRight(line, " \t\r") == 
 func parseFrontmatter(m *Meta, block string, tags map[string]bool) {
 	m.HasFrontmatter = true
 	m.Frontmatter = map[string]any{}
+	if len(block) > maxFrontmatterBytes {
+		m.FrontmatterError = errTooComplex
+		return
+	}
 	if commentOnly(block) {
 		return
 	}
@@ -55,8 +62,7 @@ func parseFrontmatter(m *Meta, block string, tags map[string]bool) {
 		m.FrontmatterError = errNotMapping
 		return
 	}
-	count := 0
-	v, err := toJSON(root, 0, &count)
+	v, err := toJSON(root, 0, &budget{})
 	if err != nil {
 		m.FrontmatterError = err.Error()
 		return
@@ -66,7 +72,7 @@ func parseFrontmatter(m *Meta, block string, tags map[string]bool) {
 	seen := map[string]bool{}
 	for _, key := range []string{"aliases", "alias"} {
 		for _, a := range listValues(mapValue(root, key), func(s string) []string { return strings.Split(s, ",") }) {
-			if a = strings.TrimSpace(a); a != "" && !seen[a] {
+			if a = strings.TrimSpace(a); a != "" && !seen[a] && len(m.Aliases) < MaxItems {
 				seen[a] = true
 				m.Aliases = append(m.Aliases, a)
 			}
@@ -78,7 +84,7 @@ func parseFrontmatter(m *Meta, block string, tags map[string]bool) {
 	for _, key := range []string{"tags", "tag"} {
 		for _, t := range listValues(mapValue(root, key), splitTags) {
 			if tag, ok := NormalizeTag(strings.TrimSpace(t)); ok {
-				tags[tag] = true
+				addTag(tags, tag)
 			}
 		}
 	}
@@ -133,12 +139,23 @@ func listValues(n *yaml.Node, split func(string) []string) []string {
 	return nil
 }
 
+// budget counts what toJSON has visited, aliases expanded.
+type budget struct{ nodes, bytes int }
+
+// add counts n and reports whether the frontmatter is still within bounds.
+func (b *budget) add(n *yaml.Node) bool {
+	b.nodes++
+	if n.Kind == yaml.ScalarNode {
+		b.bytes += len(n.Value)
+	}
+	return b.nodes <= maxYAMLNodes && b.bytes <= maxFrontmatterBytes
+}
+
 // toJSON converts a YAML node to JSON-compatible values. It rejects
-// duplicate mapping keys, more than maxYAMLNodes nodes and alias nesting
-// deeper than maxYAMLAliasDepth.
-func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
-	*count++
-	if *count > maxYAMLNodes || depth > maxYAMLAliasDepth {
+// duplicate mapping keys, a frontmatter outside the bounds of budget and alias
+// nesting deeper than maxYAMLAliasDepth.
+func toJSON(n *yaml.Node, depth int, seen *budget) (any, error) {
+	if !seen.add(n) || depth > maxYAMLAliasDepth {
 		return nil, errComplex
 	}
 	switch n.Kind {
@@ -146,7 +163,7 @@ func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
 		out := make(map[string]any, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
-			if *count++; *count > maxYAMLNodes {
+			if !seen.add(k) {
 				return nil, errComplex
 			}
 			if k.Kind != yaml.ScalarNode {
@@ -155,7 +172,7 @@ func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
 			if _, dup := out[k.Value]; dup {
 				return nil, errDuplicateKey
 			}
-			v, err := toJSON(n.Content[i+1], depth, count)
+			v, err := toJSON(n.Content[i+1], depth, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -165,7 +182,7 @@ func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
 	case yaml.SequenceNode:
 		out := make([]any, 0, len(n.Content))
 		for _, item := range n.Content {
-			v, err := toJSON(item, depth, count)
+			v, err := toJSON(item, depth, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -176,7 +193,7 @@ func toJSON(n *yaml.Node, depth int, count *int) (any, error) {
 		if n.Alias == nil {
 			return nil, nil
 		}
-		return toJSON(n.Alias, depth+1, count)
+		return toJSON(n.Alias, depth+1, seen)
 	case yaml.ScalarNode:
 		return scalar(n), nil
 	}

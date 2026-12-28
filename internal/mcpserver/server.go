@@ -6,7 +6,10 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -133,7 +136,7 @@ func addTool[In, Out any](ms *mcp.Server, s *server, name, desc string, ann *mcp
 			if name != "get_vault_status" && !s.d.Ready() {
 				terr = errSyncPending
 			} else {
-				out, terr = h(ctx, c, in)
+				out, terr = run(ctx, c, h, in)
 			}
 			result := "ok"
 			if terr != nil {
@@ -148,6 +151,27 @@ func addTool[In, Out any](ms *mcp.Server, s *server, name, desc string, ann *mcp
 			}
 			return nil, out, nil
 		})
+}
+
+// run calls h. A crash inside it is logged and answered with an internal
+// error, so that the server keeps running.
+func run[In, Out any](ctx context.Context, c *call, h handler[In, Out], in In) (out Out, terr *ToolError) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		// The value of another crash than a runtime error could hold note
+		// text, so only its type is logged.
+		cause := fmt.Sprintf("%T", v)
+		if err, ok := v.(runtime.Error); ok {
+			cause = err.Error()
+		}
+		c.s.d.Log.Error("tool crashed", "client", c.s.p.Client(), "tool", c.tool, "cause", cause, "stack", string(debug.Stack()))
+		var zero Out
+		out, terr = zero, errInternal
+	}()
+	return h(ctx, c, in)
 }
 
 // internal logs an unexpected error and returns the generic tool error.

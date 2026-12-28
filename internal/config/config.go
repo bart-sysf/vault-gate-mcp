@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -31,7 +32,11 @@ type Server struct {
 	Transport        string   `yaml:"transport"`
 	InstructionsFile string   `yaml:"instructions_file"`
 	AllowedOrigins   []string `yaml:"allowed_origins"`
+	TrustedProxies   []string `yaml:"trusted_proxies"`
 	StdioClient      string   `yaml:"stdio_client"`
+
+	// TrustedProxyPrefixes is TrustedProxies parsed during validation.
+	TrustedProxyPrefixes []netip.Prefix `yaml:"-" json:"-"`
 }
 
 // Storage configures the S3-compatible object storage.
@@ -79,9 +84,10 @@ type Index struct {
 
 // History configures local revision history.
 type History struct {
-	Directory        string `yaml:"directory"`
-	RetentionDays    int    `yaml:"retention_days"`
-	MinimumRevisions int    `yaml:"minimum_revisions"`
+	Directory          string `yaml:"directory"`
+	RetentionDays      int    `yaml:"retention_days"`
+	MinimumRevisions   int    `yaml:"minimum_revisions"`
+	MaxBackupSizeBytes int    `yaml:"max_backup_size_bytes"`
 }
 
 // Client is one MCP client allowed to connect.
@@ -158,9 +164,10 @@ func Defaults() *Config {
 		},
 		Index: Index{Database: "/data/index.db"},
 		History: History{
-			Directory:        "/data/history",
-			RetentionDays:    90,
-			MinimumRevisions: 10,
+			Directory:          "/data/history",
+			RetentionDays:      90,
+			MinimumRevisions:   10,
+			MaxBackupSizeBytes: 1 << 30,
 		},
 		Logging: Logging{Level: "info", Format: "json"},
 	}

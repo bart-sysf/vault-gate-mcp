@@ -36,6 +36,15 @@ func validPath(p string) bool {
 	return true
 }
 
+// logPath returns p as it may be logged before it was checked: a path that is
+// too long is cut to 200 bytes, without half a character.
+func logPath(p string) string {
+	if len(p) <= vaultpath.MaxPathBytes {
+		return p
+	}
+	return strings.ToValidUTF8(p[:200], "")
+}
+
 func checkNotePath(p string) *ToolError {
 	if !validPath(p) || !strings.HasSuffix(p, ".md") {
 		return errInvalidNotePath
@@ -165,7 +174,7 @@ func parentOf(dir string) string {
 }
 
 func (s *server) readNote(ctx context.Context, c *call, in ReadNoteIn) (ReadNoteOut, *ToolError) {
-	c.with("path", in.Path)
+	c.with("path", logPath(in.Path))
 	n, terr := s.lookup(ctx, c, in.Path)
 	if terr != nil {
 		return ReadNoteOut{}, terr

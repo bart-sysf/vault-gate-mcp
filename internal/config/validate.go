@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -62,6 +63,22 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	for i, o := range cfg.Server.AllowedOrigins {
 		v.origin(fmt.Sprintf("server.allowed_origins[%d]", i), o)
 	}
+	cfg.Server.TrustedProxyPrefixes = nil
+	for i, p := range cfg.Server.TrustedProxies {
+		prefix, err := netip.ParsePrefix(p)
+		if a, aerr := netip.ParseAddr(p); aerr == nil {
+			prefix, err = netip.PrefixFrom(a, a.BitLen()), nil
+		}
+		if err != nil {
+			v.add(fmt.Sprintf("server.trusted_proxies[%d]", i), "must be an IP address or CIDR range")
+			continue
+		}
+		// The address of a connection is compared as IPv4 when it is one.
+		if a := prefix.Addr(); a.Is4In6() && prefix.Bits() >= 96 {
+			prefix = netip.PrefixFrom(a.Unmap(), prefix.Bits()-96)
+		}
+		cfg.Server.TrustedProxyPrefixes = append(cfg.Server.TrustedProxyPrefixes, prefix)
+	}
 
 	// storage
 	s := &cfg.Storage
@@ -105,6 +122,7 @@ func validate(cfg *Config, lookupEnv func(string) (string, bool)) []Problem {
 	}
 	v.intRange("history.retention_days", h.RetentionDays, 1, 3650)
 	v.intRange("history.minimum_revisions", h.MinimumRevisions, 1, 1000)
+	v.intRange("history.max_backup_size_bytes", h.MaxBackupSizeBytes, 1<<20, 1<<40)
 
 	// clients
 	if len(cfg.Clients) == 0 {

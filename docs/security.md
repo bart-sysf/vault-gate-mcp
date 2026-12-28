@@ -28,11 +28,16 @@ This document describes what Vault Gate MCP protects, from whom, and how. Report
 | An exact-path create needs read permission, so `ALREADY_EXISTS` reveals nothing | `internal/mcpserver/write.go` | `TestCreateNoteErrors`, `TestCreateExactPath` |
 | Updates need read and write permission | `internal/mcpserver/update.go` | `TestUpdateToolErrors` |
 | Path validation and dot-segment exclusion, so remote keys can't escape the mirror | `internal/vaultpath`, `internal/mirror` | `TestCheckPath`, `TestClassify`, `TestEscapeFails`, `TestInvalidPathSkipped` |
+| Paths of at most 1,024 bytes, checked before any pattern is matched | `internal/vaultpath` | `TestCheckPathLength`, `TestPathLength`, `TestLongPathSkipped` |
+| New notes are refused in folders that look like notes, with the same answer whether the note exists or not | `internal/writer` | `TestCreateBelowNoteName`, `TestCreateBelowNoteNameTool` |
+| Bounded space for conflict copies and backups; nothing is deleted to make room | `internal/history` | `TestConflictNumber`, `TestConflictBytes`, `TestBackupBytes`, `TestUpdateBackupSpace`, `TestUpdateConflictSpace` |
+| A crash in a tool ends only that call, and its log has no input or note text | `internal/mcpserver`, `internal/index` | `TestCrashInTool`, `TestInTxRollsBackAfterCrash` |
+| The client address in the log comes from `X-Forwarded-For` only behind a trusted proxy | `internal/app` (`clientIP`) | `TestClientIP`, `TestMCPLogsClientAddress` |
 | Secrets never logged (`config.Secret`), and logs carry no note content | `internal/config`, `internal/mcpserver` | `TestSecretsNeverFormatted`, `TestLogs`, `TestLogsWriteTools`, `TestMetadataErrorsNoLeak` |
-| YAML and parser size limits for frontmatter and Markdown | `internal/markdown` | `TestParseLimits` |
+| YAML and parser size limits for frontmatter and Markdown | `internal/markdown` | `TestParseLimits`, `TestLineLength`, `TestTagAndAliasMaximum`, `TestFrontmatterSize`, `TestParseAllocationsStayProportional` |
 | Search query validation (length, term count, syntax) | `internal/mcpserver/query.go` | `TestBuildQuery` |
-| Request, header and concurrency limits | `internal/app` (`newHTTPServer`, `bodyDeadline`, `readBodyWithin`, `limitPerClient`) | `TestHTTPServerLimits`, `TestUnauthenticatedBodyNotRead`, `TestRejectedRequestReleasesConnection`, `TestReadBodyWithinStalledBody`, `TestReadBodyWithinLongHandler`, `TestLimitPerClient`, `TestLimitSkipsUnauthenticated` |
-| Non-root, read-only container with `cap_drop: ALL`, `no-new-privileges` and memory and pids limits | `Dockerfile`, `compose.yaml` | `TestComposeFile` |
+| One message per request, and request, header, rate and concurrency limits | `internal/app` (`newHTTPServer`, `bodyDeadline`, `readBodyWithin`, `ratePerClient`, `limitPerClient`) | `TestHTTPServerLimits`, `TestUnauthenticatedBodyNotRead`, `TestRejectedRequestReleasesConnection`, `TestReadBodyWithinStalledBody`, `TestReadBodyWithinLongHandler`, `TestLimitPerClient`, `TestLimitSkipsUnauthenticated`, `TestMCPOneMessagePerRequest`, `TestRatePerClient`, `TestMCPRequestsPerMinute` |
+| Non-root, read-only container with `cap_drop: ALL`, `no-new-privileges` and memory and pids limits, and at most 3 log files of 10 MB | `Dockerfile`, `compose.yaml` | `TestComposeFile` |
 | Releases only from merged pull requests, publishing the image CI verified | `internal/release`, `cmd/release-gate`, `.github/workflows/test.yml` | `TestAuthorize`, `TestReleaseVersionAndImageAction` |
 | `govulncheck` on every pull request and Trivy on released images | `.github/workflows/test.yml` | CI |
 
@@ -42,7 +47,7 @@ The M7 review covered every row of the table above. It found:
 
 - **F1: byte-exact deny matching.** A deny pattern such as `Private` didn't hide `private/x.md` or a folder uploaded in NFD form. Fixed: deny patterns also match folded forms (README [Permissions](../README.md#permissions)).
 - **F2: no body-read or idle timeouts, and the 1 MB default header cap.** A slow client could hold a connection and a handler indefinitely. Fixed: a 30 s body-read deadline, a 120 s idle timeout and a 64 KiB header cap. The body is read and buffered only after the token check and the concurrency slot. A rejected request (`403`, `401`, `429`) is answered at once and closes its connection, and the 30 s read deadline, set before any check, bounds how long the server drains an unread body afterwards. `ReadTimeout` was deliberately not used, because net/http cancels the request context when it passes, which would cut off long-running write tools.
-- **F3: unbounded concurrent requests per client.** A runaway agent could exhaust the server. Fixed: at most 8 in-flight `/mcp` requests per client; more get `429`.
+- **F3: unbounded concurrent requests per client.** A runaway agent could exhaust the server. Fixed: at most 8 in-flight `/mcp` requests per client; more get `429`. Since then also at most 300 per minute per client, and one message per request.
 - **F4: no dependency vulnerability check before release.** Trivy only scanned released images. Fixed: `govulncheck` runs in CI on every pull request and fails on a reachable known vulnerability.
 - **F5: plain HTTP only.** The server doesn't terminate TLS. Documented under [Deployment checklist](#deployment-checklist) and in the README's known limitations.
 
@@ -54,6 +59,7 @@ The other areas (token comparison, identity binding, Origin checks, the tool all
 - Grant least privilege: narrow `read` and `write`, `deny` for private folders, and `tools` for clients that need only some tools.
 - Use a dedicated storage key limited to the vault's bucket.
 - Expose `/mcp` only on a private network, over a VPN, or behind a TLS-terminating reverse proxy.
+- Behind a reverse proxy, set `server.trusted_proxies` to its address, so that the log names the client.
 - Leave `allowed_origins` empty unless a browser-based client needs it.
 - Back up the bucket and the `/data` volume, and protect both: they hold note content.
 
