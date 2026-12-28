@@ -45,7 +45,17 @@ func readBodyWithin(d time.Duration, max int64, next http.Handler) http.Handler 
 			return
 		}
 		_ = rc.SetReadDeadline(time.Time{})
+		if isBatch(data) {
+			http.Error(w, "batch requests are not supported; send one message per request", http.StatusBadRequest)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isBatch reports whether body is a JSON array. White space is what JSON allows.
+func isBatch(body []byte) bool {
+	rest := bytes.TrimLeft(body, " \t\r\n")
+	return len(rest) > 0 && rest[0] == '['
 }
