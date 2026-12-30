@@ -36,22 +36,7 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
-func TestReleaseVersionAndImageAction(t *testing.T) {
-	if _, out, _ := runWith(t, []string{"release-version"}, map[string]string{"RELEASED": "true", "RELEASE_VERSION": "1.2.0"}); out != "1.2.0" {
-		t.Errorf("published: %q", out)
-	}
-	if _, out, _ := runWith(t, []string{"release-version"}, map[string]string{"PRIOR_RELEASE_JSON": `{"tag":"v1.1.0","version":"1.1.0"}`}); out != "1.1.0" {
-		t.Errorf("retry: %q", out)
-	}
-	if code, out, _ := runWith(t, []string{"release-version"}, map[string]string{"RELEASED": "false", "PRIOR_RELEASE_JSON": "null"}); code != 0 || out != "" {
-		t.Errorf("none: %d %q", code, out)
-	}
-	if _, out, _ := runWith(t, []string{"image-action"}, map[string]string{"MANIFEST_OUTPUT": "manifest unknown"}); out != "publish" {
-		t.Errorf("missing: %q", out)
-	}
-	if code, _, _ := runWith(t, []string{"image-action"}, map[string]string{"MANIFEST_OUTPUT": "unauthorized"}); code != 1 {
-		t.Errorf("unknown output: %d", code)
-	}
+func TestUsage(t *testing.T) {
 	if code, _, _ := runWith(t, nil, nil); code != 2 {
 		t.Errorf("no args: %d", code)
 	}

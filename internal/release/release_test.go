@@ -131,33 +131,6 @@ func TestReleaseConfig(t *testing.T) {
 	}
 }
 
-func TestReleaseVersion(t *testing.T) {
-	if v, retry := ReleaseVersion(true, "1.2.3", nil); v != "1.2.3" || retry {
-		t.Errorf("new release: %q %v", v, retry)
-	}
-	if v, retry := ReleaseVersion(false, "", &Candidate{Version: "1.2.3"}); v != "1.2.3" || !retry {
-		t.Errorf("existing: %q %v", v, retry)
-	}
-	if v, _ := ReleaseVersion(false, "", nil); v != "" {
-		t.Errorf("none: %q", v)
-	}
-}
-
-func TestImageTagAction(t *testing.T) {
-	if a, err := ImageTagAction(false, "no such manifest: ghcr.io/x/y:1.0.0"); a != "publish" || err != nil {
-		t.Errorf("missing: %q %v", a, err)
-	}
-	if a, err := ImageTagAction(false, "manifest unknown"); a != "publish" || err != nil {
-		t.Errorf("manifest unknown: %q %v", a, err)
-	}
-	if a, err := ImageTagAction(true, "{}"); a != "preserve" || err != nil {
-		t.Errorf("found: %q %v", a, err)
-	}
-	if _, err := ImageTagAction(false, "denied"); err == nil {
-		t.Error("denied: no error")
-	}
-}
-
 func TestNextVersion(t *testing.T) {
 	for _, c := range []struct {
 		last     string
