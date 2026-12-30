@@ -1,3 +1,5 @@
+Newer releases are on [GitHub](https://github.com/bart-sysf/vault-gate-mcp/releases). This file ends at version 1.4.0.
+
 # [1.4.0](https://github.com/bart-sysf/vault-gate-mcp/compare/v1.3.1...v1.4.0) (2026-12-28)
 
 
