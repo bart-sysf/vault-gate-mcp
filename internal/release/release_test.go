@@ -58,14 +58,14 @@ func TestAuthorize(t *testing.T) {
 }
 
 func TestResolvePriorRelease(t *testing.T) {
-	valid := Candidate{Tag: "v1.2.3", Version: "1.2.3", Parent: "abc", Message: "chore: release 1.2.3 [skip ci]", ReleaseExists: true}
+	valid := Candidate{Tag: "v1.2.3", Version: "1.2.3", Commit: "abc", ReleaseExists: true}
 	if got := ResolvePriorRelease("abc", []Candidate{valid}); got == nil || *got != valid {
 		t.Errorf("valid: %+v", got)
 	}
 	for name, c := range map[string]Candidate{
-		"other parent":  {Tag: "v1.2.3", Version: "1.2.3", Parent: "unrelated", Message: valid.Message, ReleaseExists: true},
-		"other message": {Tag: "v1.2.3", Version: "1.2.3", Parent: "abc", Message: "chore: release 9.9.9 [skip ci]", ReleaseExists: true},
-		"no release":    {Tag: "v1.2.3", Version: "1.2.3", Parent: "abc", Message: valid.Message},
+		"other commit": {Tag: "v1.2.3", Version: "1.2.3", Commit: "unrelated", ReleaseExists: true},
+		"no release":   {Tag: "v1.2.3", Version: "1.2.3", Commit: "abc"},
+		"pre-release":  {Tag: "v1.2.3-beta", Version: "1.2.3-beta", Commit: "abc", ReleaseExists: true},
 	} {
 		if got := ResolvePriorRelease("abc", []Candidate{c}); got != nil {
 			t.Errorf("%s: %+v", name, got)
@@ -199,7 +199,6 @@ func TestGitLookups(t *testing.T) {
 	if v, err := NextVersionFromGit(repo); err != nil || v != "1.0.0" {
 		t.Errorf("no tag: %q %v", v, err)
 	}
-	approved := git("rev-parse", "HEAD")
 	git("tag", "v0.0.1")
 	git("commit", "--allow-empty", "-m", "chore: release 1.0.0 [skip ci]")
 	git("tag", "v1.0.0")
@@ -208,12 +207,21 @@ func TestGitLookups(t *testing.T) {
 		t.Errorf("after v1.0.0: %q %v", v, err)
 	}
 
+	// Two released tags, one tag without a release and a pre-release tag, all on the approved commit.
+	git("commit", "--allow-empty", "-m", "feat: approved merge")
+	approved := git("rev-parse", "HEAD")
+	for _, tag := range []string{"v1.9.0", "v1.10.0", "v1.11.0", "v2.0.0-beta"} {
+		git("tag", tag)
+	}
+	git("commit", "--allow-empty", "-m", "docs: later main")
+
 	gh := filepath.Join(t.TempDir(), "gh")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\ntest \"$1 $2 $3\" = \"release view v1.0.0\"\n"), 0o755); err != nil {
+	script := "#!/bin/sh\ncase \"$3\" in v1.9.0|v1.10.0|v2.0.0-beta) exit 0 ;; esac\necho 'release not found' >&2\nexit 1\n"
+	if err := os.WriteFile(gh, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	got, err := PriorRelease(repo, approved, gh)
-	if err != nil || got == nil || got.Version != "1.0.0" {
+	if err != nil || got == nil || got.Version != "1.10.0" {
 		t.Errorf("approved: %+v %v", got, err)
 	}
 	if got, err := PriorRelease(repo, git("rev-parse", "HEAD"), gh); err != nil || got != nil {

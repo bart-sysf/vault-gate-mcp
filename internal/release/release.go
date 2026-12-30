@@ -63,18 +63,17 @@ func Authorize(in AuthorizeInput) bool {
 type Candidate struct {
 	Tag           string `json:"tag"`
 	Version       string `json:"version"`
-	Parent        string `json:"-"` // parent of the tagged release commit
-	Message       string `json:"-"` // message of the tagged release commit
+	Commit        string `json:"-"` // the tagged commit
 	ReleaseExists bool   `json:"-"` // a GitHub release exists for the tag
 }
 
-func releaseMessage(version string) string { return "chore: release " + version + " [skip ci]" }
+var versionTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
-// ResolvePriorRelease returns the release made for approvedSHA: a tag on a
-// release commit whose parent is approvedSHA, with a GitHub release.
+// ResolvePriorRelease returns the release made for approvedSHA: a version tag
+// on that commit, with a GitHub release. Candidates come highest first.
 func ResolvePriorRelease(approvedSHA string, candidates []Candidate) *Candidate {
 	for _, c := range candidates {
-		if c.Parent == approvedSHA && strings.TrimSpace(c.Message) == releaseMessage(c.Version) && c.ReleaseExists {
+		if c.Commit == approvedSHA && versionTagRe.MatchString(c.Tag) && c.ReleaseExists {
 			return &c
 		}
 	}
@@ -206,38 +205,30 @@ func NextVersionFromGit(dir string) (string, error) {
 // PriorRelease finds the release already made for approvedSHA in the
 // repository at dir, checking candidate tags with `<gh> release view`.
 func PriorRelease(dir, approvedSHA, gh string) (*Candidate, error) {
-	list, err := git(dir, "tag", "--list", "v*", "--sort=-version:refname")
+	list, err := git(dir, "tag", "--points-at", approvedSHA, "--list", "v*", "--sort=-version:refname")
 	if err != nil {
 		return nil, err
 	}
 	var candidates []Candidate
 	for _, tag := range strings.Fields(list) {
-		commit, err := git(dir, "rev-list", "-n", "1", tag)
-		if err != nil {
-			return nil, err
+		if !versionTagRe.MatchString(tag) {
+			continue
 		}
-		parent, _ := git(dir, "rev-parse", commit+"^") // a root commit has no parent
-		message, err := git(dir, "show", "-s", "--format=%B", commit)
-		if err != nil {
-			return nil, err
+		c := Candidate{Tag: tag, Version: strings.TrimPrefix(tag, "v"), Commit: approvedSHA}
+		cmd := exec.Command(gh, "release", "view", tag)
+		cmd.Dir = dir
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		status := 0
+		if err := cmd.Run(); err != nil {
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				return nil, fmt.Errorf("could not verify GitHub release: %w", err)
+			}
+			status = ee.ExitCode()
 		}
-		c := Candidate{Tag: tag, Version: strings.TrimPrefix(tag, "v"), Parent: parent, Message: message}
-		if parent == approvedSHA && strings.TrimSpace(message) == releaseMessage(c.Version) {
-			cmd := exec.Command(gh, "release", "view", tag)
-			cmd.Dir = dir
-			var stderr strings.Builder
-			cmd.Stderr = &stderr
-			status := 0
-			if err := cmd.Run(); err != nil {
-				var ee *exec.ExitError
-				if !errors.As(err, &ee) {
-					return nil, fmt.Errorf("could not verify GitHub release: %w", err)
-				}
-				status = ee.ExitCode()
-			}
-			if c.ReleaseExists, err = ClassifyReleaseLookup(status, stderr.String()); err != nil {
-				return nil, err
-			}
+		if c.ReleaseExists, err = ClassifyReleaseLookup(status, stderr.String()); err != nil {
+			return nil, err
 		}
 		candidates = append(candidates, c)
 	}
