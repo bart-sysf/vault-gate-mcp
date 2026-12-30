@@ -5,8 +5,6 @@
 //	release-gate next-version              print the version the next release gets
 //	release-gate prior-release <sha>       print the release made for sha as JSON, or null
 //	release-gate authorize                 exit 0 when this run may release
-//	release-gate release-version           print the version whose image to publish, or nothing
-//	release-gate image-action              print publish or preserve for a version tag
 package main
 
 import (
@@ -24,7 +22,7 @@ func main() {
 
 func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: release-gate next-version|prior-release <sha>|authorize|release-version|image-action")
+		fmt.Fprintln(stderr, "usage: release-gate next-version|prior-release <sha>|authorize")
 		return 2
 	}
 	fail := func(err error) int {
@@ -65,20 +63,6 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		if !ok {
 			return fail(fmt.Errorf("release denied: no merged pull request into main for this commit, or main moved on with no release for it"))
 		}
-	case "release-version":
-		prior, err := priorFromEnv(env)
-		if err != nil {
-			return fail(err)
-		}
-		if v, _ := release.ReleaseVersion(env("RELEASED") == "true", env("RELEASE_VERSION"), prior); v != "" {
-			fmt.Fprintln(stdout, v)
-		}
-	case "image-action":
-		action, err := release.ImageTagAction(env("MANIFEST_FOUND") == "true", env("MANIFEST_OUTPUT"))
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Fprintln(stdout, action)
 	default:
 		fmt.Fprintf(stderr, "release-gate: unknown command %q\n", args[0])
 		return 2

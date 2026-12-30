@@ -98,34 +98,6 @@ func ClassifyReleaseLookup(status int, stderr string) (bool, error) {
 	return false, fmt.Errorf("could not verify GitHub release: %s", stderr)
 }
 
-// ReleaseVersion picks the version whose image to publish: an existing
-// release for the approved commit (a retry), else a release semantic-release
-// just published, else "" (nothing to publish).
-func ReleaseVersion(published bool, version string, existing *Candidate) (string, bool) {
-	if existing != nil && existing.Version != "" {
-		return existing.Version, true
-	}
-	if published && version != "" {
-		return version, false
-	}
-	return "", false
-}
-
-var missingManifestRe = regexp.MustCompile(`(?i)no such manifest|manifest unknown|name unknown|: not found(\s|$)`)
-
-// ImageTagAction decides from `docker manifest inspect` whether to push a
-// version tag: "publish" when it is confirmed missing, "preserve" when it
-// exists (tags are immutable), and an error otherwise.
-func ImageTagAction(found bool, output string) (string, error) {
-	if found {
-		return "preserve", nil
-	}
-	if missingManifestRe.MatchString(output) {
-		return "publish", nil
-	}
-	return "", fmt.Errorf("could not verify whether the image tag exists: %s", output)
-}
-
 var typeRe = regexp.MustCompile(`^(\w+)(?:\([^)]*\))?: `)
 var breakingRe = regexp.MustCompile(`(?m)^BREAKING CHANGE`)
 
